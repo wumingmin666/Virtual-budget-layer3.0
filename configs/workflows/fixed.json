@@ -1,0 +1,9 @@
+{
+  "batch_size": 2,
+  "total_budget_per_query": 32,
+  "reasoning_hard_cap": 64,
+  "answer_budget": {"mode": "guaranteed", "max_tokens": 16},
+  "finalization_mode": "prompt_only",
+  "reasoning_sampling": {"temperature": 0, "seed": 42},
+  "answer_sampling": {"temperature": 0, "seed": 42}
+}

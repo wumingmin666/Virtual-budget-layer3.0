@@ -1,0 +1,6 @@
+{
+  "base":"../base.json",
+  "setting_id":"gsm8k-fake-check",
+  "backend":"fake",
+  "methods":[{"policy":"fixed"},{"policy":"round_robin"}]
+}

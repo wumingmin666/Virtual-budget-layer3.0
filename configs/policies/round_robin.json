@@ -1,0 +1,5 @@
+{
+  "method_id": "round_robin",
+  "quantum": 16,
+  "capacity": 32
+}

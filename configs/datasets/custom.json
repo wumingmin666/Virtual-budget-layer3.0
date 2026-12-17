@@ -1,0 +1,9 @@
+{
+  "format": "jsonl",
+  "path": "examples/data/custom_sample.jsonl",
+  "dataset_id": "custom-demo-v1",
+  "split": "test",
+  "id_field": "id",
+  "input_fields": {"question": "problem"},
+  "answer_field": "solution"
+}

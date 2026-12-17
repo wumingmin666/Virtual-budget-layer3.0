@@ -1,0 +1,57 @@
+name: Draft release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --extra dev
+      - run: uv run --no-sync python -m pytest -q
+      - run: uvx --python 3.12 --with 'setuptools<81' cffconvert@2.0.0 --validate
+      - run: python scripts/build_publication.py --tag "$GITHUB_REF_NAME" --output build/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: build/release/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: assets
+      - name: Create draft for existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cd assets
+          sha256sum --check SHA256SUMS
+          flags=()
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --generate-notes --title "VBL Runtime $GITHUB_REF_NAME" \
+            "${flags[@]}" ./*.whl ./*.tar.gz ./*.html ./*.zip ./SHA256SUMS

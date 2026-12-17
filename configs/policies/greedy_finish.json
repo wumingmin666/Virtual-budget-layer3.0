@@ -1,0 +1,5 @@
+{
+  "method_id": "greedy_finish",
+  "quantum": 16,
+  "capacity": 32
+}

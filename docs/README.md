@@ -1,0 +1,21 @@
+# v03 文档导航
+
+[项目首页](../README.md) · [架构与资源布局](architecture/v03-refactor.md)
+
+| 目标 | 入口 |
+|---|---|
+| 准备原始数据 | [重建 GSM8K](guides/gsm8k.md) |
+| 贡献代码与引用 | [贡献指南](../CONTRIBUTING.md) · [引用信息](../CITATION.cff) |
+| 验证网站和发布包 | [GitHub Pages 与 Releases](guides/publishing.md) |
+| 第一次写策略 | [从零开发一个VBL预算分配算法](guides/first-policy.md) |
+| 从空目录核验实验环境 | [全新实验验收清单](plans/clean-start.md) |
+| 开发新算法、审核修改范围与公平对比 | [算法开发与公平对比规范](guides/algorithm-development.md) · [自动检查](../tests/experiments/test_policy_contract.py) |
+| 放置数据集和模型、训练、运行、恢复和重评分 | [实验指南](guides/experiments.md) |
+| 手动控制、固定分配、观察事件 | [运行指南](guides/runtime.md) · [API 参考](api/reference.md) |
+| 选择推理引擎或更换数据格式 | [后端](guides/backend.md) · [扩展](guides/extension.md) |
+| 使用 Prompt、答案协议及补答 | [Task 与 Workflow](guides/task-workflow.md) |
+| 选择或开发算法 | [方法目录](policies/README.md) · [策略接入](guides/dynamic.md) · [开发指南](guides/policy.md) |
+| 理解分层 | [总览](architecture/overview.md) · [核心](architecture/runtime.md) · [策略](architecture/policies.md) · [工作流](architecture/task-workflow.md) |
+| 单模型观测 | [Hidden State 与预算边界](architecture/single-model-hidden-state.md) |
+
+[交互式指南](developer-site/dist/index.html) · [导出说明](developer-site/README.md)

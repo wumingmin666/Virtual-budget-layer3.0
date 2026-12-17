@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VBL Runtime · 开发者指南</title>
+  <meta name="description" content="了解 VBL Runtime 的分层设计，用 Python 接入数据集、任务、模型、推理后端和预算策略，运行实验并独立评分。">
+  <link rel="icon" href="./brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./sections.css">
+  <link rel="stylesheet" href="./architecture.css">
+  <link rel="stylesheet" href="./integration.css">
+  <link rel="stylesheet" href="./figures.css">
+  <link rel="stylesheet" href="./project.css">
+  <script>try { if (localStorage.getItem("vbl-theme") === "dark") document.documentElement.dataset.theme="dark" } catch {}</script>
+  <script defer src="./traces.js"></script>
+  <script defer src="./diagram.js"></script>
+  <script defer src="./content.js"></script>
+  <script defer src="./architecture.js"></script>
+  <script defer src="./figures.js"></script>
+  <script defer src="./integration.js"></script>
+  <script defer src="./experiment.js"></script>
+  <script defer src="./examples.js"></script>
+  <script defer src="./project.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#overview">跳到正文</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="#overview"><img src="brand.svg" alt="" width="35" height="35">VBL Runtime<span class="version">v0.3</span></a>
+      <nav id="nav" aria-label="章节">
+        <a href="#overview" class="current">概览</a>
+        <a href="#architecture">架构设计</a>
+        <a href="#integration">接入实战</a>
+        <a href="#develop">算法开发</a>
+        <a href="#policies">策略库</a>
+        <a href="#reference">API 参考</a>
+      </nav>
+      <div class="utilities">
+        <button class="search-btn" data-action="search" aria-label="搜索文档"><i data-icon="search"></i><span>搜索文档</span><kbd>⌘ K</kbd></button>
+        <button class="plain theme" data-action="theme" aria-label="切换深色模式" title="切换主题"></button>
+        <button class="plain menu" aria-controls="nav" aria-expanded="false" data-action="menu" aria-label="展开导航"><i data-icon="menu"></i></button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section id="overview" class="hero">
+      <div class="wrap hero-inner">
+        <div class="intro">
+          <div class="eyebrow"><span></span>DEVELOPER GUIDE</div>
+          <h1>VBL Runtime<span class="cursor" aria-hidden="true"></span></h1>
+          <p class="subhead">LLM 输出 Token 预算与执行控制</p>
+          <p class="summary">从两道样例题开始，接入自己的数据、模型与策略，再用统一的实验配置比较预算分配效果。</p>
+          <div class="ctas">
+            <a href="#integration" class="button primary"><i data-icon="terminal"></i>快速开始</a>
+            <a href="#demo" data-action="watch" class="button"><i data-icon="playCircle"></i>调度演示</a>
+          </div>
+        </div>
+        <div id="diagram" class="diagram" aria-label="交互式架构图，选择任一层了解其职责"></div>
+      </div>
+    </section>
+    <section class="band" id="architecture">
+      <div class="wrap chapter">
+        <div class="chapter-header">
+          <div><h2><i data-icon="layers"></i>架构设计</h2><p>先沿着一道题看清各层的输入和输出，再深入生成过程中的预算控制。</p></div>
+          <a class="button lab-jump" href="#integration"><i data-icon="terminal"></i>组装运行脚本</a>
+        </div>
+        <div class="arch-reader">
+          <label class="mobile-topic">选择章节<select id="arch-select"></select></label>
+          <aside class="arch-toc" aria-label="架构章节">
+            <div class="toc-group">应用与实验</div>
+            <a href="#architecture"><i data-icon="grid"></i>框架分层</a>
+            <a href="#arch-project"><i data-icon="layers"></i>项目目录与资源</a>
+            <a href="#arch-dataset"><i data-icon="database"></i>数据集接入</a>
+            <a href="#arch-task"><i data-icon="book"></i>任务与答案协议</a>
+            <a href="#arch-model"><i data-icon="chip"></i>模型与后端</a>
+            <a href="#arch-workflow"><i data-icon="workflow"></i>工作流与补答</a>
+            <a href="#arch-evaluation"><i data-icon="branch"></i>归档与评估</a>
+            <a href="#arch-first-policy"><i data-icon="terminal"></i>首个策略与公平对比</a>
+            <a href="#arch-experiments"><i data-icon="terminal"></i>配置与实验</a>
+            <div class="toc-group">运行时与调度</div>
+            <a href="#arch-execution"><i data-icon="layers"></i>运行时架构</a>
+            <a href="#arch-trace"><i data-icon="pulse"></i>跟踪一次生成</a>
+            <a href="#arch-policy"><i data-icon="branch"></i>策略与控制循环</a>
+            <a href="#arch-runtime"><i data-icon="database"></i>账本与事务</a>
+            <a href="#arch-backend"><i data-icon="chip"></i>执行与请求状态</a>
+            <a href="#arch-events"><i data-icon="code"></i>事件与观测</a>
+            <a href="#arch-debug"><i data-icon="book"></i>开发与排错</a>
+          </aside>
+          <div class="arch-main">
+            <article class="arch-topic" data-topic="architecture">
+              <h3>框架全景</h3>
+              <p>从数据集出发，沿箭头追踪样本。切换路径可查看各层分工，点击模块可阅读详解。</p>
+              <figure class="arch-figure" id="arch-overview-map" data-chart="overview" aria-label="框架分层总图">
+                <div class="chart-filter" role="group" aria-label="选择架构路径">
+                  <button data-route="all" aria-pressed="true">全部</button>
+                  <button data-route="flow"><i></i>生成路径</button>
+                  <button data-route="control"><i></i>预算控制</button>
+                  <button data-route="ref"><i></i>参考答案</button>
+                </div>
+              </figure>
+              <div class="chart-list" role="group" aria-label="更多架构图">
+                <b>局部图解</b>
+                <a href="#arch-project">项目目录</a>
+                <a href="#arch-first-policy">首个策略</a>
+                <a href="#arch-hidden-state">单模型观测</a>
+                <a href="#arch-experiment-methods">实验矩阵</a>
+                <a href="#arch-schema-map">数据分流</a>
+                <a href="#arch-model-map">模型适配</a>
+                <a href="#arch-workflow-map">推理与补答</a>
+                <a href="#arch-sequence-map">调度时序</a>
+                <a href="#arch-ledger-map">预算流转</a>
+              </div>
+              <h4 id="arch-sample">一条样本如何穿过整个框架？</h4>
+              <p>把同一道数学题从自定义 JSONL 换到 GSM8K 格式，再把 Qwen 换成 DeepSeek，预算算法仍然可以用原来的实现。原因在于每一层都约定了交给下一层的对象。<strong>数据集决定读什么，任务决定问什么，模型适配器决定怎么编码，策略决定额度，后端负责生成，评分器最后判断答案。</strong></p>
+              <div class="sample-walk">
+                <div class="sample-head"><b>跟踪样本 <code>demo-1</code></b><button id="sample-play" type="button"></button></div>
+                <div class="sample-stops" role="group" aria-label="选择样本所处的阶段">
+                  <button data-stop="0"><i data-icon="database"></i>数据集</button>
+                  <button data-stop="1"><i data-icon="book"></i>任务</button>
+                  <button data-stop="2"><i data-icon="code"></i>模型</button>
+                  <button data-stop="3"><i data-icon="workflow"></i>编排</button>
+                  <button data-stop="4"><i data-icon="chip"></i>执行</button>
+                  <button data-stop="5"><i data-icon="branch"></i>评估</button>
+                </div>
+                <div class="sample-main" aria-live="polite">
+                  <div><h4 id="sample-title"></h4><p id="sample-body"></p><a id="sample-link" href="#arch-dataset"></a></div>
+                  <pre id="sample-code"></pre>
+                </div>
+                <div class="sample-ref"><i data-icon="branch"></i><span id="sample-channel"></span></div>
+              </div>
+              <p class="aside-note">选择任一节点查看该层实际接收和交付的数据。演示采用项目中的两道题与脚本模型，页面显示第一题，第二题需要补答。</p>
+              <h4 id="arch-dependencies">按职责读源码</h4>
+              <p>下面按代码职责分组。一行代表一类可以替换的组件。工作流负责调用这些组件，运行时只管理执行状态和预算。整个过程在一个 Python 进程里就能跑通。</p>
+              <div class="layer-map">
+                <a href="#arch-dataset"><span>数据接入</span><code>vbl_datasets</code><small>原始行映射为 TaskInput 与独立 Reference</small></a>
+                <a href="#arch-task"><span>任务定义</span><code>vbl_tasks</code><small>从 TaskInput 构造 Prompt，解析出 AnswerResolution</small></a>
+                <a href="#arch-model"><span>模型适配</span><code>vbl.models</code><small>渲染模板、编码与解码，检查上下文窗口</small></a>
+                <a href="#arch-workflow"><span>流程编排</span><code>vbl_workflows</code><small>组装各层，规划推理与补答，归档 Prediction</small></a>
+                <a href="#arch-policy"><span>预算决策</span><code>vbl_policies</code><small>读取 PolicyContext，返回 PolicyDecision</small></a>
+                <a href="#arch-execution"><span>运行控制</span><code>vbl.control · vbl.core</code><small>Runner 驱动循环，账本校验计划与执行许可</small></a>
+                <a href="#arch-backend"><span>模型执行</span><code>vbl.backends</code><small>驻留请求、采样与 KV，返回 GenerationResult</small></a>
+                <a href="#arch-evaluation"><span>独立评估</span><code>vbl_evaluation</code><small>按样本键关联预测与标签，生成 EvaluationReport</small></a>
+                <a href="#arch-experiments"><span>实验入口</span><code>vbl_experiments</code><small>组织配置、训练与批量实验，比较多次运行</small></a>
+              </div>
+              <h4 id="arch-separation">数据和控制为什么要分开？</h4>
+              <p><strong>数据路径</strong>沿着样本向前走。数据集把不同字段统一到任务输入，任务把业务含义变成提示词，模型适配器把它编码为本模型的输入。后端收到生成请求，不必认识原始文件里的字段。输出再经解码、答案解析、评分得到实验结果。</p>
+              <p><strong>控制路径</strong>贯穿生成过程。策略看到池中还剩多少额度、请求已生成多少、哪些请求在等。它通过返回操作改变分配。后端在每次输出前申请许可，结果回到账本，形成下一轮观察。这部分代码无需导入数据集或评分器。</p>
+              <p><strong>参考答案走独立路径。</strong>同一行的题目放入 <code>batch.inputs</code>，标签放入 <code>batch.references</code>。推理只接收前者，评估时才用样本键将两者重新关联。这样，更换评分标准时可以复用已有预测。</p>
+              <div class="arch-tip"><b>从哪里开始开发</b><p>想完整跑通一个任务，先到<a href="#integration">接入实战</a>下载脚本。换文件格式看<a href="#arch-dataset">数据集接入</a>，换题型看<a href="#arch-task">任务与答案协议</a>，换权重或引擎看<a href="#arch-model">模型与后端</a>。第一次写调度算法可从<a href="#arch-first-policy">首个策略与公平对比</a>。</p></div>
+            </article>
+            <article class="arch-topic" data-topic="arch-project" id="arch-project" hidden>
+              <h3>从仓库目录找到开发入口</h3>
+              <p>先选一项工作，看它读取哪些配置、调用哪段代码、写出什么文件。新克隆的仓库中，<code>data/</code> 和 <code>models/</code> 留给你放数据和权重。第一次运行可以从内置样例开始。</p>
+              <div class="project-map">
+                <div class="project-tabs" role="group" aria-label="选择开发任务">
+                  <button data-project="example">跑通示例</button>
+                  <button data-project="data">换数据集</button>
+                  <button data-project="model">换模型</button>
+                  <button data-project="policy">开发策略</button>
+                  <button data-project="train">训练预测器</button>
+                </div>
+                <div id="project-path" aria-live="polite"></div>
+              </div>
+              <h4 id="arch-roots">同一个模型为什么有三个目录？</h4>
+              <p><code>models/llm/</code> 保存实际权重和分词器，<code>configs/models/</code> 用一个稳定的名字描述目录和精度，<code>src/vbl/models/</code> 保存渲染、分词和长度检查的实现。移动权重时改资源根即可。换模型时更新配置并检查模板和预测器兼容性。</p>
+              <div class="layer-map">
+                <a href="#arch-experiment-config"><span>组件配方</span><code>configs/</code><small>独立描述数据集、模型、后端、任务、工作流、评分器、策略和预测器</small></a>
+                <a href="#arch-experiments"><span>实验方案</span><code>experiments/</code><small>组合组件，指定方法、预算、种子和记录粒度</small></a>
+                <a href="#arch-dependencies"><span>功能实现</span><code>src/</code><small>七个 Python 包，实验层负责组装，运行时只依赖通用协议</small></a>
+                <a href="#arch-experiment-methods"><span>执行入口</span><code>scripts/</code><small>collect、train、run、evaluate 分别负责采集、训练、执行和重评</small></a>
+                <a href="#arch-predictor"><span>训练产物</span><code>artifacts/</code><small>轨迹、特征与预测器按数据集、模型、方法和版本独立存放</small></a>
+                <a href="#arch-cell"><span>运行记录</span><code>results/</code><small>按运行保存清单和结果，区分正式实验、冒烟测试、验收与基准测试</small></a>
+                <a href="#arch-cell"><span>事后分析</span><code>tools/</code><small>读取结果做统计、绘图与方法诊断，正式执行不导入这些工具</small></a>
+              </div>
+              <h4 id="arch-resource-path">换机器后怎样解析路径？</h4>
+              <p>以 Qwen 为例，命令行 <code>--model-root</code> 优先，其次是 <code>VBL_MODEL_ROOT</code>，再读 <code>configs/paths.local.json</code>，最后使用默认的 <code>models/</code>。指定根目录后仍会拼上模型配置中的 <code>llm/Qwen2.5-1.5B-Instruct</code>。本机覆盖文件可参照 <code>configs/paths.example.json</code> 创建，无需提交。</p>
+              <p>命令行的 <code>--config</code> 和 <code>--output</code> 相对当前工作目录解析。配置里的 <code>base</code> 相对当前配置文件解析。移动文件不改变内容指纹，替换数据内容时需更新版本清单。</p>
+              <p class="path">docs/architecture/v03-refactor.md · docs/guides/experiments.md<br>src/vbl_experiments/resources.py · src/vbl_experiments/config.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-dataset" id="arch-dataset" hidden>
+              <h3>换一份数据，怎样保留原来的任务？</h3>
+              <p>先看一条样本。两种源文件把同一道题写进了不同的列。任务只约定读取 <code>item.inputs["question"]</code>，所以字段名的差异在数据适配器这一层就能解决。</p>
+              <div class="schema-switch">
+                <div class="segments" role="group" aria-label="切换数据格式"><button data-schema="custom">自定义 JSONL</button><button data-schema="gsm">GSM8K 格式</button><button data-schema="none">无标签输入</button></div>
+                <figure class="arch-figure" id="arch-schema-map" data-chart="schema" aria-label="样本输入与标签分流图"></figure>
+                <h5>原始记录</h5><pre id="row-example"></pre>
+                <h5>经过 <code id="row-adapter"></code> 后</h5>
+                <div class="row-output"><div><b>进入推理</b><code id="row-input"></code></div><div><b>只供评分</b><code id="row-reference"></code></div></div>
+                <p id="row-key" aria-live="polite"></p>
+              </div>
+              <h4 id="arch-field-map">把自己的 JSONL 映射到 TaskInput</h4>
+              <p>假设文件 <code>data/my_math.jsonl</code> 里，题号是 uid，问题是 problem_text，参考值是 target。每行写一个 JSON 对象。以下两条记录可用于<a href="#integration" data-preset="own">自定义接入实战</a>，请先把内容保存到该路径。</p>
+              <div class="command"><code>{"uid":"q1","problem_text":"What is 7 times 8?","target":56}
+{"uid":"q2","problem_text":"What is 5 minus 5?","target":0}</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>映射字典的键是任务需要的名称，值是文件原有的列名。先单独打印一批，不需要加载任何模型。保存为 <code>check_data.py</code> 后，在项目根目录运行 <code>PYTHONPATH=src python3 check_data.py</code>。</p>
+              <div class="command"><code>from vbl_datasets import JsonlAdapter
+
+source = JsonlAdapter(
+    "data/my_math.jsonl", dataset_id="math-v1", split="test",
+    id_field="uid", input_fields={"question": "problem_text"},
+    answer_field="target",
+)
+batch = next(source.iter_batches(batch_size=2))
+print(dict(batch.inputs[0].inputs))
+print([(r.key.sample_id, r.answer) for r in batch.references])
+assert batch.inputs[0].key == batch.references[0].key</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>预期第一个输出只有 <code>question</code>，第二个输出是 <code>[('q1', '56'), ('q2', '0')]</code>。数值 0 是有效标签。缺少答案时可传 <code>answer_field=None</code>，该样本不会出现在 references 中。不要依靠列表下标配对。混有无标签行时应按 key 关联。</p>
+              <h4 id="arch-stable-id">有三个 ID，分别用在哪里？</h4>
+              <dl class="concepts">
+                <dt>样本键</dt><dd><code>SampleKey(dataset_id, split, sample_id)</code> 跨推理和评估保持稳定。一个文件内的样本 ID 要唯一，整数和字符串会统一转成字符串。更换数据版本时也应更新 dataset_id。</dd>
+                <dt>批次 ID</dt><dd>Workflow 每次运行创建新的 batch_id，推理和补答使用各自的池。调用方可重复使用同一 Runtime 处理多个批次。</dd>
+                <dt>请求 ID</dt><dd>每个阶段给各样本生成内部 Query ID。策略操作用 qid，要找原题时读取 <code>ctx.query_data[qid]["sample_id"]</code>。同一个样本的推理与补答会得到不同 qid。</dd>
+              </dl>
+              <h4 id="arch-data-variants">哪些变化需要写新适配器？</h4>
+              <p>使用示例 10 时，标准 JSONL 只换字段可复制 <code>configs/datasets/custom.json</code> 并修改路径、版本、字段映射即可。正式实验另需<a href="#arch-partitions">登记数据分区与清单</a>。GSM8KAdapter 既能读取预处理的 gold_answer，也能从原始 answer 的最后一个 <code>####</code> 后取值。没有 ID 时它使用文件行号，重排数据后需要更换版本标识。</p>
+              <p>若数据来自 CSV、嵌套 JSON 或数据库，自己实现读取和校验，将每条记录转换为 <code>TaskInput</code> 与可选的 <code>Reference</code>，再封装为 <code>Sample</code> 和 <code>Batch</code>。Workflow 只接收 <code>batch.inputs</code>。要复用示例 10 和 12 的命令行，还需在 <code>examples/numeric_data.py</code> 注册格式并提供可复验的数据指纹。</p>
+              <h4 id="arch-csv">动手写一个 CSV 适配器</h4>
+              <p>这段代码可以单独运行。第一题没有标签，第二题的标签为 0。用 <code>StringIO</code> 模拟文件，换成自己的 CSV 时，将打开的文本文件交给同一个 <code>csv_batches()</code>。试着把两个 uid 改成相同的值，观察数据层何时拒绝输入。</p>
+              <details class="trace-source"><summary>查看字段转换、校验与分批代码<i data-icon="chevron"></i></summary><div class="editor" id="csv-code"></div></details>
+              <button class="button" data-action="csvDownload">下载 csv_demo.py</button>
+              <div class="command"><code>PYTHONPATH=src python3 csv_demo.py</code><button class="plain" data-action="snippet" aria-label="复制运行命令"><i data-icon="copy"></i></button></div>
+              <p>第一批有两条输入，唯一一条参考答案属于 q2。第二批只剩 q3。接入工作流时，把循环的数据源换成 <code>csv_batches(file)</code>，批内仍调用 <code>flow.run(batch.inputs, ...)</code>。按批评分直接用 <code>batch.references</code>，整次重评时重新打开相同版本的文件提取全部参考值。</p>
+              <div class="arch-tip"><b>最容易忽略的是尾批</b><p>按实际条数计算预算。3 道题、批大小 2、每题总额 32，两个批次的总额应为 64 和 32。<code>iter_batches()</code> 会保留最后一个不满批。数据集中途缺列、重复 ID 或空输入会在迭代时被发现。</p></div>
+              <p class="path">src/vbl_datasets/jsonl.py · JsonlAdapter.__iter__ / iter_batches<br>src/vbl_datasets/types.py · Sample / Batch / Reference<br>src/vbl_tasks/types.py · TaskInput / SampleKey<br>tests/datasets/test_datasets.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-task" id="arch-task" hidden>
+              <h3>换题型时，提示词、答案解析和评分怎样配合？</h3>
+              <p>同一道题可以要求模型输出 <code>\boxed{56}</code>，也可以要求 <code>#### 56</code>。数据文件不必跟着改。Task 从统一输入构造消息，AnswerContract 只检查输出格式并提取答案，Scorer 最后才引入参考值。</p>
+              <h4 id="arch-task-prompt">数值任务怎样更改提示词</h4>
+              <p>任务的 <code>build_prompt()</code> 返回包含正文、系统消息策略和可选系统提示的 Prompt。使用 <code>NumericTask.boxed()</code> 时，解析器读取最后一个完整方框。使用 <code>NumericTask.hash_numeric()</code> 时，提示词和解析器一起切到井号格式。下面的片段可单独验证这条边界。</p>
+              <div class="command"><code>from vbl_tasks import NumericTask, TaskInput
+
+item = TaskInput("demo-1", {"question": "What is 7 times 8?"})
+task = NumericTask.boxed()
+print(task.build_prompt(item).content)
+answer = task.contract.resolve_reasoning(r"The answer is \boxed{56}.")
+assert answer.valid and answer.canonical == "56"
+assert not task.contract.resolve_final("56 dollars").valid</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>自然输出允许包含解题过程，补答要求只含数值。<code>resolve_reasoning()</code> 和 <code>resolve_final()</code> 因而是两个入口。规范化后的 <code>canonical</code> 用于比较，<code>rendered</code> 用于按格式显示。即使模型回答 <code>\boxed{57}</code>，解析也会成功，正确性留给评分器判断。</p>
+              <h4 id="arch-new-task">把数值问答改成选择题</h4>
+              <p>下面是一个独立可运行的二选一任务。它使用两种输入字段，要求自然回答以 <code>FINAL A</code> 或 <code>FINAL B</code> 结尾，补答只接受一个字母。第二条脚本输出故意缺少标记，用来验证补答路径。</p>
+              <ol class="call-chain">
+                <li><b>Task 定义要问什么</b><p>在 <code>build_prompt</code> 中组合 question 与 choices。只依赖 TaskInput，保留对任意数据来源的兼容性。</p></li>
+                <li><b>AnswerContract 说明什么算作答</b><p>声明版本化名称、可选解码约束和两种解析函数。有效结果有规范值，缺标记或选项非法时给出原因。<code>FinalizationSpec</code> 定义补答指令。</p></li>
+                <li><b>Scorer 决定怎样算对</b><p>比较规范化的选项与参考答案，缺失标签返回不可评分。实现 <code>configuration()</code> 以便记录评分规则。这些规则在生成结束后才执行。</p></li>
+              </ol>
+              <details class="trace-source"><summary>查看二选一任务完整代码<i data-icon="chevron"></i></summary><div class="editor" id="choice-code"></div></details>
+              <button class="button" data-action="choiceDownload">下载 choice_demo.py</button>
+              <div class="command"><code>PYTHONPATH=src python3 choice_demo.py</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>预期两题的答案来源分别为 natural 和 forced，最终准确率为 1.0。结果来自脚本输出，只验证接入是否正确。换成文件时，用 <code>input_fields={"question": "stem", "choices": "options"}</code> 映射两个文本字段。若源选项是数组，需要先将其转为包含选项标记的字符串。</p>
+              <p class="path">src/vbl_tasks/base.py · Task / PromptBuilder / AnswerContract<br>src/vbl_tasks/contracts/numeric.py · NumericAnswerContract<br>src/vbl_evaluation/scorers.py · Scorer / Judgment<br>tests/tasks/test_answer_contract.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-model" id="arch-model" hidden>
+              <h3>换模型、换模板、换引擎，各改哪里？</h3>
+              <p>模型权重决定生成能力。<strong>ModelAdapter</strong> 使用该模型的分词器、对话模板和停止标记，把任务提示词转换成可以执行的输入。<strong>Backend</strong> 加载模型，保留每个请求的采样器和 KV 状态，执行计算。两者必须使用相同的模型词表与配置。</p>
+              <h4 id="arch-model-compare">同一道题，在两套模型里长什么样？</h4>
+              <p>下面的输入来自本地模型的真实模板渲染。题目是 <code>What is 7 times 8?</code>，使用 NumericTask 的默认提示词。切换任务格式，观察输入 Token 数和回答区的变化。无需在浏览器中加载模型。</p>
+              <div class="token-compare">
+                <div class="segments" role="group" aria-label="对比任务模板"><button data-contract="boxed">方框答案</button><button data-contract="hash">井号答案</button></div>
+                <figure class="arch-figure" id="arch-model-map" data-chart="model" aria-label="模型适配与推理后端关系图"></figure>
+                <div class="token-models" aria-live="polite"></div>
+              </div>
+              <p>处理 DeepSeek 的这个模板时，回答开头已经处于思考区。默认 <code>OutputProtocol</code> 只会将关闭标记之后的文本交给答案解析器。尚未关闭的推理内容不能直接算作自然答案。其他模型可以指定成对的起止标记，纯文本任务可以传 <code>output_protocol=None</code>。</p>
+              <h4 id="arch-preflight">先验证模板和长度，再加载权重</h4>
+              <p>以下 Python 示例使用模型的完整目录，例如 <code>models/llm/Qwen2.5-1.5B-Instruct</code>。正式实验的<a href="#arch-roots">模型根目录</a>则指向上层的 models。为本地模型目录设置环境变量 <code>VBL_MODEL</code>。在安装了 Transformers 的环境中运行以下片段，只加载配置和分词器。检查实际渲染的消息末尾、输入长度、EOS 集合，以及模型能容纳多少 Token。</p>
+              <div class="command"><code>import os
+from vbl.models import ModelAdapter
+from vbl_tasks import NumericTask, TaskInput
+
+adapter = ModelAdapter(os.environ["VBL_MODEL"], max_model_len=2048)
+item = TaskInput("demo-1", {"question": "What is 7 times 8?"})
+prompt = NumericTask.boxed().build_prompt(item)
+text = adapter.render(prompt.content, policy=prompt.policy,
+                      system_prompt=prompt.system_prompt)
+ids = adapter.tokenizer.encode(text, add_special_tokens=False)
+print(repr(text[-65:]), len(ids), sorted(adapter.eos_ids))
+print(adapter.context_window.effective_limit)</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>默认取模型与分词器有效窗口声明的较小值。显式的 2048 仅用于示例，不能超过任一有效声明。真实准入会检查输入长度加上推理硬上限。保证补答模式还要容纳最长的补答后缀与单题补答上限。额度小也可能因为硬上限过大触发 CapacityError。</p>
+              <dl class="concepts">
+                <dt>原生模板</dt><dd><code>native_default</code> 使用模型自己的聊天模板。<code>explicit</code> 传明确的系统提示，<code>none</code> 发送空系统消息，需确认模板支持。</dd>
+                <dt>预格式化</dt><dd>没有聊天模板或需要自定义协议时，用 <code>MathPromptBuilder(template, policy="preformatted")</code> 提供完整文本。此时由调用方处理模板中的特殊标记，避免重复添加。</dd>
+                <dt>输入请求</dt><dd><code>GenerationRequest</code> 在 prompt 和 prompt_token_ids 中二选一。Workflow 通过 ModelIO 构造精确的 Token ID。更换模型或模板后应从原始问题重新编码，不可沿用另一套词表的 ID。</dd>
+              </dl>
+              <h4 id="arch-engine-choice">选择推理引擎</h4>
+              <table class="arch-table"><thead><tr><th>后端</th><th>适用场景与接入条件</th></tr></thead><tbody>
+                <tr><th>FakeBackend</th><td>使用 ScriptedModelAdapter 和预设的 FakeRequest。每个 Unicode 码点记为一个模拟 Token，适合检查字段、预算与解析。它不加载权重。</td></tr>
+                <tr><th>Transformers</th><td>用 <code>TransformersBackend</code> 创建真实后端。CPU 示例指定 float32，CUDA 示例使用 bfloat16。补答选择 prompt_only。上下文、驻留请求数和 KV 容量都要满足要求。</td></tr>
+                <tr><th>vLLM</th><td>使用项目指定的补丁版 0.31.0，保证引擎能在输出边界调用 Gate。支持正则等结构化约束。示例中的 constrained 要求相应能力，能力不足会报 CapabilityError。</td></tr>
+              </tbody></table>
+              <p>使用已有的项目环境时可直接调用 <code>.venv/bin/python</code>。新建仅使用 Transformers 的环境可执行 <code>uv sync --locked --extra dev --extra hf</code>。已有独立 GPU 依赖的环境请避免重新同步基础依赖。vLLM 需要按 <code>docs/guides/backend.md</code> 准备补丁源码和匹配的 CUDA 环境。</p>
+              <div class="arch-tip"><b>替换时保留哪些代码？</b><p>同一后端换权重，只改模型路径并重新构造后端。更换推理引擎时，换掉构造函数与环境，仍将 <code>backend.model_adapter</code> 和 <code>VBLRuntime(backend)</code> 一起交给工作流。数据映射、任务和策略接口保持不变。预测型策略需要另行核对权重和训练特征。</p></div>
+              <h4 id="arch-model-real">更换模型后如何验证</h4>
+              <p>在<a href="#integration" data-preset="qwen">接入实战</a>选择示例输入与 RoundRobin，核对每题推理、补答与总消耗。替换模型后重新核对模板、词表和停止条件。</p>
+              <p class="path">src/vbl/models/adapter.py · ModelAdapter.render / prepare / decode<br>src/vbl_workflows/model_io.py · ModelIO / OutputProtocol<br>src/vbl/backends/transformers.py · src/vbl/backends/vllm.py<br>examples/09_switch_model.py · tests/workflows/test_workflow_generation.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-workflow" id="arch-workflow" hidden>
+              <h3>一道题如何变成请求，再变成评分？</h3>
+              <p>接好数据、任务和模型以后，调用方只需把一批输入和预算交给 <code>ReasoningWorkflow.run()</code>。工作流会调用任务和模型适配器准备请求，再让 <a href="#arch-execution">Runner 与运行时</a> 管理生成。答案格式不合格时，工作流还可以用预留额度让模型再答一次。</p>
+              <figure class="arch-figure" id="arch-workflow-map" data-chart="workflow" aria-label="两阶段推理与补答流程图">
+                <div class="chart-filter" role="group" aria-label="查看两个样本的不同路径">
+                  <button data-branch="both" aria-pressed="true">两道题</button>
+                  <button data-branch="natural">demo-1 · 直接作答</button>
+                  <button data-branch="forced">demo-2 · 补答</button>
+                </div>
+              </figure>
+              <h4 id="arch-data-path">一条样本穿过哪些接口？</h4>
+              <ol class="call-chain">
+                <li><b>Dataset Adapter 分离输入和参考答案</b><p>从原始记录得到任务输入和独立的参考标签。传给工作流的是 <code>batch.inputs</code>。只有最终评分才会用到 <code>batch.references</code>。</p></li>
+                <li><b>Task 写提示词，Model Adapter 处理模型格式</b><p><code>Task.build_prompt()</code> 决定让模型回答什么。模型适配器负责聊天模板、特殊 Token、编码与解码。工作流在提交前检查提示词长度、推理硬上限和补答所需的上下文空间。</p></li>
+                <li><b>组装批次并准备策略</b><p>工作流为样本生成内部 Query ID。<code>PolicyFactory.prepare(batch)</code> 接收成员、预算和上下文限制，返回 <code>PreparedPolicy</code>。需要开局预测时，工厂用 <code>needs_prompt</code> 请求输入 Token ID。</p></li>
+                <li><b>StageExecutor 执行推理池</b><p>创建池，注册请求，调用 Runner。预先确定为零配额的请求用 <code>skip_query()</code> 归档，不占引擎位置。阶段结束时核对输出长度、账本消耗和在途量，保存阶段结果，最后关闭并释放池。</p></li>
+                <li><b>Answer Contract 判断格式，Finalizer 选择补答</b><p>任务的答案协议从可见文本中提取并规范化答案。自然答案无效、允许补答且有可用额度时，Finalizer 会用原输入、已生成的推理 Token 和补答指令组成新输入。每题最多补答一次。</p></li>
+                <li><b>合并并独立评分</b><p><code>combine()</code> 标记答案来源为自然作答、补答或未作答。Evaluator 将预测和参考答案配对评分。模型已经结束、格式合法和答对是三个独立判断。</p></li>
+              </ol>
+              <h4 id="arch-two-pools">用项目里的两道题核对两个池</h4>
+              <p>运行 <code>examples/11_staged_workflow.py</code>。这里换成一个数值问答批次，总预算 21，补答池预留 5，单题补答上限 4。留给推理的额度为 16，显式分配给两题的额度分别为 12 和 4。</p>
+              <div class="workflow-budget">
+                <div><span>总预算 <b>21</b></span><span>实际输出 <b>17</b></span></div>
+                <div class="workflow-bar" role="img" aria-label="推理池使用 14、剩余 2，补答池使用 3、剩余 2"><span>14</span><span>2</span><span>3</span><span>2</span></div>
+                <div><span>推理池 14 / 16</span><span>补答池 3 / 5</span></div>
+              </div>
+              <table class="arch-table"><thead><tr><th>样本</th><th>推理结果</th><th>补答结果</th></tr></thead><tbody>
+                <tr><th>demo-1</th><td>用 10 个输出得到 <code>\boxed{56}</code>，自然结束并归还 2 个。</td><td>答案有效，直接采用。</td></tr>
+                <tr><th>demo-2</th><td>用完 4 个，尚无合法答案。</td><td>唯一候选最多分到 4 个，实际输出 <code>120</code>，消耗 3 个。</td></tr>
+              </tbody></table>
+              <p>结算后，推理池剩 2 个，补答池也剩 2 个。合计 17 个输出、4 个未使用。两个池独立结算，推理策略不能调用补答预留。重新 Prefill 的计算成本单独记录。</p>
+              <div class="command"><code>PYTHONPATH=src python3 examples/11_staged_workflow.py</code><button class="plain" data-action="snippet" aria-label="复制运行命令"><i data-icon="copy"></i></button></div>
+              <h4 id="arch-retry">模型答错了，为什么没有补答？</h4>
+              <p>假设参考答案是 56，补答资源充足。选择一种推理输出，看工作流和评分器各自能做什么。切换参考答案可以检查标签有没有影响生成。</p>
+              <div class="schema-switch">
+                <div class="segments" role="group" aria-label="切换推理输出"><button data-outcome="correct">方框内为 56</button><button data-outcome="wrong">方框内为 54</button><button data-outcome="missing">缺少方框</button></div>
+                <div class="row-output" aria-live="polite"><div><b>推理结束</b><code id="outcome-reason"></code></div><div><b>解析与补答</b><code id="outcome-action"></code></div></div>
+                <h5>评分时使用的参考答案</h5>
+                <div class="segments" role="group" aria-label="选择参考答案"><button data-target="56">56</button><button data-target="54">54</button><button data-target="">无标签</button></div>
+                <p id="outcome-score" aria-live="polite"></p>
+              </div>
+              <p>工作流只能根据结束原因、答案格式和剩余资源决定补答。有效但错误的答案会保留到评分阶段。若根据标签决定是否重试，参考答案就会影响推理预算，策略之间的比较也会失去意义。</p>
+              <h4 id="arch-reserve-answer">换成自己的实验时，要先决定什么？</h4>
+              <p>调用 <code>run()</code> 时只传 <code>total_budget</code> 或 <code>reasoning_budget</code> 其中之一。前者包含补答预留，后者只指定推理池。对同样的 5 个预留额度，传总额 21 与传推理额 16 得到相同的预算计划。</p>
+              <dl class="concepts">
+                <dt>none</dt><dd>不启用补答。适合只研究推理阶段的预算分配。</dd>
+                <dt>guaranteed</dt><dd>按题数乘每题上限预留额度，提前检查上下文能否容纳补答。它保证资源预留，不能保证生成的答案有效或正确。</dd>
+                <dt>best_effort</dt><dd>候选共享固定预算，按样本 ID 排序后均分并依次分配余数，单题仍受上限约束。额度不足或上下文不够时可能跳过。</dd>
+              </dl>
+              <p>策略主动 Finish 的请求默认跳过补答。确需让这些请求参与候选筛选时，设置 <code>finalize_on_policy_finish=True</code>。自然答案已有效的样本仍然无需补答。</p>
+              <p class="path">src/vbl_workflows/workflow.py · ReasoningWorkflow.run<br>src/vbl_workflows/budget.py · BudgetPlanner.plan<br>src/vbl_workflows/execution.py · StageExecutor.execute<br>src/vbl_workflows/finalizer.py · Finalizer.select / run<br>src/vbl_evaluation/evaluator.py · Evaluator.evaluate</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-evaluation" id="arch-evaluation" hidden>
+              <h3>如何保存实验，然后只改评分规则？</h3>
+              <p>模型输出、答案是否符合格式、答案是否正确，是三个独立的结果。以项目的脚本模型为例，第二题输出 <code>unfinished</code> 后自然结束，解析器没有找到有效数值。工作流补答得到 <code>120</code>，最终评分才判对。</p>
+              <h4 id="arch-score-path">从单批次评分到整次归档</h4>
+              <p>只关心当前批次时，可以在拿到 WorkflowResult 后直接评分。模型在本次运行期间接收的只有 <code>batch.inputs</code>，此处才按完整的 SampleKey 关联参考值。</p>
+              <div class="command"><code>from vbl_evaluation import Evaluator, NumericScorer
+
+report = Evaluator(NumericScorer(strict=True)).evaluate(
+    result.predictions, batch.references,
+    total_budget=result.plan.total_budget,
+)
+print(report.ratios["accuracy"], report.accuracy)</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>处理多批数据时，像<a href="#integration">完整脚本</a>一样将 <code>RunWriter</code> 放在循环外部，逐批 <code>writer.append(result)</code>。正常退出上下文后才能按完整运行读取。目录必须是新路径，同一次运行不能混入不同工作流配置、数据版本或重复样本键。</p>
+              <h4 id="arch-run-files">按问题找结果文件</h4>
+              <table class="arch-table"><thead><tr><th>要核对什么</th><th>归档目录中的位置</th></tr></thead><tbody>
+                <tr><th>配置与版本</th><td><code>run_config.json</code> 保存运行 ID、模型、工作流和元数据。示例还保存字段映射和数据文件的 SHA-256。</td></tr>
+                <tr><th>单题发生了什么</th><td><code>predictions.jsonl</code> 记录推理、补答、停止原因、答案来源和规范值。查看 finalization 才能判断是否尝试过补答，未成功的尝试也会消耗额度。</td></tr>
+                <tr><th>预算花在哪里</th><td><code>workflow_summary.json</code> 按批汇总预算、实耗、剩余和完成状态。<code>events/</code> 下各池的 events.jsonl 记录授权与结算。</td></tr>
+                <tr><th>为什么判错</th><td><code>evaluation/scores.jsonl</code> 记录逐题判断和参考答案。<code>evaluation/evaluation_summary.json</code> 可核对评分配置、分母与计数。</td></tr>
+              </tbody></table>
+              <h4 id="arch-rescore">不重新生成，离线重评</h4>
+              <p>以下命令适用于教学脚本。由 scripts/run.py 生成的结果请使用<a href="#arch-cell">实验单元重评</a>。将下面的 RUN 替换为 <code>vbl_demo.py</code> 最后一行打印的目录。重评脚本读取原配置并验证数据文件哈希，无需加载模型。重复评分时换一个新的输出目录。</p>
+              <div class="command"><code>RUN=/tmp/vbl-guide-替换为实际目录/run
+PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
+  --strict --output "$RUN/strict"</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>默认 NumericScorer 使用相对容差 1e-4 和绝对容差 1e-8。严格模式比较规范化分数，所以 <code>50%</code> 和 <code>1/2</code> 仍然相等。有效标签下没有合法回答计错，缺失或损坏的标签单独计数，不进入准确率分母。没有可评分样本时 accuracy 为 None。</p>
+              <div class="arch-tip"><b>何时需要重新推理？</b><p>只修改评分容差可以重评。若改变任务提示词、模型模板、调用的策略或补答条件，生成过程中看到的输入和决策已经改变，需要重新运行。若要换答案提取逻辑，还要基于原始文本重新解析，已有规范值不会自动改变。</p></div>
+              <p class="path">src/vbl_workflows/artifacts.py · RunWriter<br>src/vbl_evaluation/evaluator.py · evaluate / evaluate_run<br>src/vbl_evaluation/scorers.py · NumericScorer<br>examples/12_rescore.py · tests/evaluation/test_evaluation.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-first-policy" id="arch-first-policy" hidden>
+              <h3>写一个能自测的预算策略</h3>
+              <p>两道题共享 256 个推理 Token。A 只需 50 个，B 需要 300 个。如果先给每题 128 个，A 结束时的 78 个余额怎么才能给 B 使用？</p>
+              <h4 id="arch-least-spent">LeastSpent 怎样分配这 256 个 Token？</h4>
+              <p>只让一个请求活跃，每次最多发 16 个。优先选择已消耗最少的请求，并列时保持注册顺序。A 在第四次授权时只用 2 个，交回 14 个。还有 64 个从未发给 A，所以 B 可以比均分多用 78 个。</p>
+              <div class="project-map plan-body">
+                <div class="allocation"><b>Fixed</b><span style="flex:50">A 50</span><span style="flex:128">B 128</span><span style="flex:78">剩 78</span></div>
+                <div class="allocation"><b>LeastSpent</b><span style="flex:50">A 50</span><span style="flex:206">B 206</span></div>
+                <p>条带表示最终实耗与余额。补答单独记账。把所有授权相加，会把回收后再次发放的额度重复计算。</p>
+              </div>
+              <h4 id="arch-first-test">在项目根目录运行四组断言</h4>
+              <p>使用 Python 3.10+ 和 FakeBackend。复制整段命令即可运行，无需 GPU。先读 <code>prepare</code>，它给每批创建新策略。再读 <code>decide</code>，由 candidates 筛选、sorted 排序、grants 限额，最后用 proposal 把操作和排序依据交给 Runner。</p>
+              <div class="command"><code id="least-command"></code><button class="plain" data-action="snippet" aria-label="复制自测命令"><i data-icon="copy"></i></button></div>
+              <p>前两组应得到图中的结果。第三组只给 37 个，A 和 B 各用 16 后，剩余 5 个按注册顺序给 A，结果为 [21, 16]。第四组两题都提前结束，64 个里剩 52 个。可以修改排序规则，检查哪些断言随之变化。</p>
+              <h4 id="arch-register-method">从本地验证到注册方法</h4>
+              <table class="arch-table"><thead><tr><th>开发步骤</th><th>要实现和核对的内容</th></tr></thead><tbody>
+                <tr><th>隔离决策</th><td>在 <code>src/vbl_policies/least_spent/</code> 放策略、工厂和参数校验。声明并发数、单次额度、并列规则、停止条件和观测需求。线上只读已知输入，不读标签或未来轨迹。</td></tr>
+                <tr><th>接入工厂</th><td>在 <code>registry.py</code> 登记唯一 ID。<code>configs/policies/least_spent.json</code> 使用同一 method_id。学习型方法另按模型配置预测头，见<a href="#arch-predictor">采集和训练</a>。</td></tr>
+                <tr><th>组织对照</th><td>在相同数据集和模型目录新增 <code>least_spent/run.json</code>，继承 <code>../base.json</code>，将自己的策略与 RoundRobin、Fixed 放在同一 methods 列表。先用开发分区验证尾批与早停。</td></tr>
+                <tr><th>合入验证</th><td>补齐方法文档、策略单测、正式矩阵与契约测试。检查零额度、并列、冲突重试、跨批状态和异常清理。示例中的 LeastSpent 仅用于教学。</td></tr>
+              </tbody></table>
+              <h4 id="arch-fairness">哪些结果能放在同一张对比表？</h4>
+              <p>固定题序、批大小、模型指纹、模板、后端补丁、停止条件和评分分母。推理温度 0.7，top-p 0.95，种子 0、1、2。只改变事先声明的分配规则和观测方式。依赖未来信息的结果单列。</p>
+              <p>同一预算只约束上限。每个种子分别报告正确数与可评分数、推理实耗、未用、零推理题数、自然结束和补答成本。总耗时已包含观测、预测与求解时，不再重复相加。逐项核对 manifest.json 和每个单元的 completed.json。</p>
+              <div class="command"><code>PYTHONPATH=src .venv/bin/python -m pytest -q tests/experiments/test_policy_contract.py</code><button class="plain" data-action="snippet" aria-label="复制契约测试"><i data-icon="copy"></i></button></div>
+              <p>契约测试覆盖注册、文档、矩阵和直接导入等约束。还需人工检查读盘、调参和公共配置的变动。下一步可<a href="#arch-experiment-methods">预览八方法实验</a>。</p>
+              <p class="path">docs/guides/first-policy.md · docs/guides/algorithm-development.md<br>src/vbl_policies/common/scheduling.py · tests/experiments/test_policy_contract.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-experiments" id="arch-experiments" hidden>
+              <h3>从一批样本到可复现的对照实验</h3>
+              <p>添加新数据集或新模型时，先用一小批样本跑通字段映射、模板、推理、补答和评分。接着固定输入、模型、任务和预算，单独更换策略。这样能分清结果变化来自哪一层。</p>
+              <h4 id="arch-experiment-config">配置文件由谁读取？</h4>
+              <table class="arch-table"><thead><tr><th>目录</th><th>主要职责与生效位置</th></tr></thead><tbody>
+                <tr><th>datasets</th><td><code>configs/datasets/</code> 中的 custom.json 与 gsm8k-demo.json 供教学示例读取。正式配置 gsm8k.json 引用 v1.manifest.json，由实验层检查各分区。</td></tr>
+                <tr><th>models / backends</th><td><code>configs/models/</code> 登记模型路径和精度，<code>configs/backends/</code> 区分 Fake 与 vLLM 的执行参数。</td></tr>
+                <tr><th>tasks</th><td><code>configs/tasks/numeric.json</code> 组合 template、policy、contract 和补答 instruction。改变输出格式要同时修改提示和答案协议。</td></tr>
+                <tr><th>workflows</th><td><code>configs/workflows/fixed.json</code> 定义每题预算、硬上限、补答和采样。示例 10 按实际批大小计算池总额。</td></tr>
+                <tr><th>evaluation</th><td><code>configs/evaluation/numeric.json</code> 定义评分容差与严格开关。示例 12 可以为同一份归档更换这组配置。</td></tr>
+                <tr><th>policies</th><td><code>configs/policies/</code> 按方法保存参数。<code>configs/predictors/</code> 按方法与模型组织预测器配置。直接调用 build_factory 时由 Python 代码显式传参。</td></tr>
+                <tr><th>experiments</th><td><code>experiments/</code> 用组件 ID 引用各份配置，指定预算档位、方法和种子。数据摘要由分区清单维护。</td></tr>
+              </tbody></table>
+              <h4 id="arch-partitions">四个数据文件怎样划分成五个分区？</h4>
+              <p>在 <code>configs/datasets/gsm8k/v1.manifest.json</code> 中，每个分区记录文件摘要和读取范围。换数据集时，先准备 train、validation、development 和 test，再核验题目是否跨分区重复。</p>
+              <table class="arch-table"><thead><tr><th>来源文件</th><th>谁可以读这些题？</th></tr></thead><tbody>
+                <tr><th>train.jsonl</th><td>6,000 道原题供采集训练轨迹和拟合预测头。参考答案仅用于离线标注和评分。</td></tr>
+                <tr><th>validation.jsonl</th><td>700 道拆为 400 道选模与 300 道独立回放，后者不参与调参。</td></tr>
+                <tr><th>calibration.jsonl</th><td>同一文件共 773 道。前 64 道是默认开发集，其余 709 道从 offset 64 开始用于校准。两个视图共用 SHA-256。</td></tr>
+                <tr><th>test.jsonl</th><td>冻结方法参数后显式指定 <code>--formal</code>。每个单元跑完 1,319 道，共 41 个满批和一个 7 题尾批。</td></tr>
+              </tbody></table>
+              <p>用下面的命令离线审计所有分区的摘要、切片范围、重复 ID 和题面。新增数据集时，复核输出的 training_identity 后再写入清单。</p>
+              <div class="command"><code>PYTHONPATH=src .venv/bin/python -m vbl_experiments.partitions --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json</code><button class="plain" data-action="snippet" aria-label="复制审计命令"><i data-icon="copy"></i></button></div>
+              <h4 id="arch-experiment-demo">先跑一个可核对的项目基线</h4>
+              <p>以下命令从源码根目录执行。它使用两条样例和 FakeBackend 的预设输出。输出目录必须尚不存在。改成 <code>configs/datasets/gsm8k-demo.json</code> 并换一个输出路径，可以再次验证不同字段格式如何进入相同任务。</p>
+              <div class="command"><code>trial=$(mktemp -d /tmp/vbl-guide.XXXXXXXX) || exit 1
+PYTHONPATH=src python3 examples/10_numeric_workflow.py \
+  --dataset configs/datasets/custom.json --task configs/tasks/numeric.json \
+  --workflow configs/workflows/fixed.json --evaluation configs/evaluation/numeric.json \
+  --events --output "$trial/guide-baseline"</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
+              <p>样例 10 内置的脚本输出只覆盖 demo-1 与 demo-2。自己的 ID 需要提供对应的脚本或使用真实后端。默认总额 64，推理与补答各预留 32，两题实际消耗 23。<a href="#arch-two-pools">分阶段示例 11</a> 使用另一套额度，不能直接比较两个示例的结果。</p>
+              <h4 id="arch-experiment-methods">选择实验方案，检查矩阵</h4>
+              <p>从项目根目录运行。<code>experiments/gsm8k/qwen2.5-1.5b-instruct/base.json</code> 定义公共条件。主实验 main.json 和各方法目录的 run.json 通过 <code>base</code> 做一层顶级字段覆盖。选择预设后，图中的每个小方块代表一个实验单元，数字是种子。</p>
+              <div class="project-map">
+                <div class="project-tabs" role="group" aria-label="实验方案">
+                  <button data-plan="main">八方法主实验</button>
+                  <button data-plan="fake">Fake 验收</button>
+                  <button data-plan="fixed">Fixed 基线</button>
+                  <button data-plan="greedy_finish">GreedyFinish 对照</button>
+                </div>
+                <div class="project-tabs" role="group" aria-label="数据范围">
+                  <span>数据范围</span><button data-scope="small">试跑 39 题</button><button data-scope="dev">开发 64 题</button><button data-scope="formal">正式 1,319 题</button>
+                </div>
+                <div class="project-tabs" role="group" aria-label="命令类型">
+                  <span>命令类型</span><button data-stage="preview">预览矩阵</button><button data-stage="check">核验资源</button><button data-stage="run">检查并执行</button>
+                </div>
+                <div class="plan-body" aria-live="polite">
+                  <p id="plan-require"></p>
+                  <div id="plan-cells"></div>
+                  <p id="plan-note"></p>
+                  <div class="command"><code id="plan-command"></code><button class="plain" data-action="snippet" aria-label="复制实验命令"><i data-icon="copy"></i></button></div>
+                </div>
+              </div>
+              <p>两档预算 128 和 192 都是<strong>每题平均推理额度</strong>。动态策略可以在同一批内重新分配。<code>configs/workflows/reasoning.json</code> 另为每题预留 16 个补答 Token，推理硬上限为 256。以第一档为例，32 题的总额为 4608，7 题尾批的总额为 1008。正式矩阵使用数值任务和保证补答。Transformers 可以在<a href="#integration">接入实战</a>中通过 Python API 使用。</p>
+              <h4 id="arch-cell">沿着一个实验单元找到结果</h4>
+              <p>运行目录下的 <code>manifest.json</code> 记录解析后的条件，<code>runs/fixed/budget-128/seed-0/</code> 保存单元预测、工作流摘要、计时和评分。<code>completed.json</code> 标记完成。请先选择「检查并执行」并运行生成的命令。开发输出放在临时目录，正式结果保存在 results/experiments 下。以下命令沿用同一终端的 cfg 和 out，在新目录重评 Fixed 并汇总原实验。</p>
+              <div class="command"><code>PYTHONPATH=src .venv/bin/python scripts/evaluate.py --config "$cfg" \
+  --cell "$out/runs/fixed/budget-128/seed-0" --output "$out/review-fixed"
+PYTHONPATH=src .venv/bin/python -m tools.analysis.summarize "$out" \
+  --output "$out/report"</code><button class="plain" data-action="snippet" aria-label="复制分析命令"><i data-icon="copy"></i></button></div>
+              <p>重评校验原分区摘要，无需加载生成模型。汇总目录包含 report.md、runs.csv 和 summary.json。默认 basic 记录结果，decision 增加决策和授权，trace 保留完整事件。继续中断的实验时，保留原命令中的显式输出目录，增加 <code>--resume</code>。全新运行请换目录。</p>
+              <h4 id="arch-predictor">何时需要重新训练 Predictor？</h4>
+              <p>Fixed 和 RoundRobin 直接分配额度。其余六种方法各自拥有预测器。以 GreedyFinish 为例，<code>factory.py</code> 在注册后第一次授权前批量预测长度分布，<code>priority.py</code> 计算优先级，<code>policy.py</code> 决定发放和续额。改变预算档位可复用兼容权重，换基础模型、特征、模板或采样协议则需重新核对训练条件。</p>
+              <p>六种预测器各自发布到对应的 study-1 目录，保留完整发布清单、选模记录、训练配置与权重。预览出现 missing 时，检查对应方法的 publication.json、predictor.json、训练配置、选模报告与权重。仅有同名版本不能保证兼容。用 --check 核验摘要、模型和训练协议，该步骤不启动生成。</p>
+              <div class="command"><code>export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
+trial=$(mktemp -d /tmp/vbl-train.XXXXXXXX) || exit 1
+x=experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish
+.venv/bin/python scripts/collect.py --config "$x/collect.json" \
+  --artifact-root "$trial/artifacts" --version trial1 --smoke 32 16 --engine vbl &amp;&amp;
+.venv/bin/python scripts/train.py --config "$x/train.json" --artifact-root "$trial/artifacts" --version trial1</code><button class="plain" data-action="snippet" aria-label="复制训练命令"><i data-icon="copy"></i></button></div>
+              <p>这里取前 32 道训练题和 16 道验证题。轨迹、特征与预测器写入 <code>$trial/artifacts</code>。把 run.json 复制到临时目录，将 <code>base</code> 改为原 base.json 的绝对路径，<code>predictor_version</code> 改为 trial1。用副本运行时指定 <code>--artifact-root "$trial/artifacts" --limit 39 --output "$trial/test"</code>。核对结果后清理本次临时目录。</p>
+              <h4 id="arch-custom-policy">怎样把自己的算法放回同一条流程？</h4>
+              <p>在<a href="#integration">接入实战</a>中将调度策略切到 LeastServed。下载的脚本会包含<a href="#develop">算法开发</a>里的完整类定义。这个策略只读本轮快照，给累计输出最少的可运行请求发放最多两个 Token。修改 <code>decide()</code> 就可以试验另一种分配规则，数据读取、模型调用和评分代码都能沿用。</p>
+              <p>无状态策略可以直接用 <code>reasoning_policy=LeastServed()</code>。需要维护跨步队列或按批预测时，改用 <code>reasoning_policy_factory</code>，在每批的 <code>prepare(batch)</code> 中创建新实例。两个参数只能选一个。比较两次归档时，先按样本键对齐，再看各题的分配、消耗、是否补答与最终得分。</p>
+              <p class="path">src/vbl_experiments/config.py · dataset.py · runner.py · execution.py<br>scripts/collect.py · scripts/train.py · scripts/run.py · scripts/evaluate.py<br>docs/guides/dynamic.md · docs/guides/experiments.md</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-execution" id="arch-execution" hidden>
+              <h3>一条请求由谁控制，谁来执行？</h3>
+              <p>VBL 是一个运行在 Python 进程里的库。假设有两条生成请求 A 和 B，A 需要 3 个输出 Token 就能结束，B 需要 10 个，但整个批次只允许生成 8 个。模型只管继续生成，<strong>谁来决定下一个 Token 给哪条请求？</strong></p>
+              <p>这里的 Token 是模型输出的计量单位，一条请求可能要生成很多个 Token。VBL 把分配和执行分开。策略先决定给每条请求多少额度，真正执行时，后端每次都要从这条请求的余额里取出一份许可。两次操作使用同一份账本。这样，更换分配算法时就能沿用原来的推理引擎与计数规则。</p>
+              <p>读图时从上往下看。<strong>Runner</strong> 是驱动循环的控制器，负责问策略、交计划、推进生成。<strong>Policy</strong> 是你编写的算法，只回答该给谁多少额度。<strong>Runtime</strong> 管理请求和预算，<strong>Backend</strong> 负责实际生成。</p>
+              <div class="system-map" aria-label="VBL 调用关系，选择一个模块查看详解">
+                <div class="map-lane"><span>组装任务</span>
+                  <a href="#arch-workflow"><b>Workflow</b><small>准备请求与预算</small></a>
+                  <span class="map-edge">提交一批请求</span>
+                  <a href="#arch-runtime"><b>Runtime</b><small>建池、注册 Query</small></a>
+                </div>
+                <div class="map-lane"><span>计算决策</span>
+                  <a href="#arch-policy"><b>Runner</b><small>读取快照和新事件</small></a>
+                  <span class="map-edge both">上下文与决策</span>
+                  <a href="#arch-policy" class="focus-node"><b>Policy</b><small>选择请求与额度</small></a>
+                </div>
+                <div class="map-lane"><span>提交计划</span>
+                  <a href="#arch-policy"><b>Runner</b><small>封装 CommandPlan</small></a>
+                  <span class="map-edge">apply_plan()</span>
+                  <a href="#arch-runtime"><b>Runtime</b><small>校验并更新账本</small></a>
+                </div>
+                <div class="map-lane"><span>执行生成</span>
+                  <a href="#arch-backend"><b>Backend</b><small>保存模型状态</small></a>
+                  <span class="map-edge both">预留与结算</span>
+                  <a href="#arch-backend"><b>BudgetGate</b><small>逐 Token 检查账本</small></a>
+                </div>
+                <a href="#arch-events" class="map-loop"><i data-icon="reset"></i>账本产生事件，Runner 读取变化，进入下一轮</a>
+              </div>
+              <p class="aside-note">图中重复出现的是同一组对象。Runner 提交计划后会调用 <code>rt.step()</code>，由 Runtime 推进后端。图中的 Workflow 是可选入口。做算法实验时可以直接创建请求和 Runner。</p>
+              <h4 id="arch-objects">先分清池、请求和执行许可</h4>
+              <dl class="concepts">
+                <dt>Pool</dt><dd><strong>一批请求共用的预算池。</strong>本例 <code>total_budget=8</code>。一个池绑定一个后端。同一后端可以服务多个池。额度只能在同一池内转移。</dd>
+                <dt>Query</dt><dd><strong>一次可持续的生成。</strong>A 与 B 各有独立账户，标识在同一个 Runtime 内唯一。<code>hard_cap=10</code> 是单条请求一生最多可消耗的额度，注册时余额仍是 0。</dd>
+                <dt>Grant</dt><dd><strong>把额度从池里转给请求。</strong>发给 A 两个后，池里可自由分配的额度变成 6，A 的余额变成 2。此时模型还没输出，消耗仍为 0。</dd>
+                <dt>Permit</dt><dd><strong>一次输出所需的许可。</strong>后端预留 A 的 1 个额度才能执行。接受输出后，才把这份额度计入实际消耗。确认没有输出时可以退回。</dd>
+              </dl>
+              <h4 id="arch-ownership">为什么把策略放在运行时外面？</h4>
+              <p>如果 A 和 B 各拿 4 个且只分配一次，A 生成 3 个就结束，B 用完自己的 4 个后停止，池里还剩 1 个。换成轮转策略，A 退回的额度可以继续发给 B，最终输出 3 + 5。两次运行都遵守同一套预算约束，差别来自策略是否再次发放。</p>
+              <p>这也解释了包的依赖方向。核心包 <code>vbl</code> 定义策略接口、执行和记账规则。具体算法放在 <code>vbl_policies</code>，依赖核心公开的接口。核心无需导入某种算法，也无需知道模型在解哪一道题。</p>
+              <div class="arch-tip"><b>写自己的算法，从哪里开始？</b><p>你只需要实现 <code>decide(context)</code>，读取当前状态并返回操作。先跟踪一遍接下来的小批次，再看<a href="#arch-policy">调用时机</a>和<a href="#develop" data-lesson="1">可运行的自定义策略</a>。</p></div>
+            </article>
+            <article class="arch-topic" data-topic="arch-trace" id="arch-trace" hidden>
+              <h3>跟着 8 个 Token 走完一次调度</h3>
+              <p>仍用 A、B 共享 8 个 Token 的例子。为了看清每一次切换，轮转策略每次最多发 2 个额度，同一时刻只给一条请求保留执行额度。两条请求都已提交给后端。A 的自然长度是 3，B 是 10。</p>
+              <div id="trace-player" class="trace-player">
+                <div class="trace-heading"><span>RoundRobin</span><code>quantum=2 · capacity=1</code></div>
+                <div class="trace-jumps" role="group" aria-label="回放关键节点"></div>
+                <div id="trace-visual">
+                  <div class="trace-stages"></div>
+                  <div class="trace-totals"><span>池中未分配 <b id="trace-free"></b></span><span>已消耗 <b id="trace-used"></b> / 8</span></div>
+                  <div class="trace-blocks" aria-hidden="true"></div>
+                  <table class="trace-accounts">
+                    <thead><tr><th>请求</th><th>余额</th><th>在途</th><th>已消耗</th><th>状态</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                  <div class="trace-explain" aria-live="polite" aria-atomic="true"></div>
+                  <div class="trace-location"><i data-icon="code"></i><code id="trace-function"></code></div>
+                  <div class="trace-controls">
+                    <button type="button" class="trace-play" data-trace="play"></button>
+                    <button type="button" data-trace="prev">上一步</button>
+                    <button type="button" data-trace="next">下一步</button>
+                    <output id="trace-pos"></output>
+                  </div>
+                </div>
+                <details class="trace-log"><summary>查看本步事件 <code id="trace-range"></code><i data-icon="chevron"></i></summary><div id="trace-stream"></div></details>
+              </div>
+              <p class="aside-note">回放取自下方代码产生的 42 条事件，合并为 13 步。色块表示预算归属，实色表示已消耗，斜纹表示在途，空心表示已分配但未使用。每个色块代表 1 个额度。时间按讲解需要缩放。</p>
+              <h4 id="arch-check">两种数法，为什么都能对上？</h4>
+              <p>A 先后拿到 2 + 2，生成第 3 个 Token 时自然结束，退回 1。B 拿到 2 + 2 + 1，全部用完。<strong>累计发放 9 个，实际消耗 8 个。</strong>被退回的 1 个后来又发出了一次，所以直接累加 Grant 会高估消耗。</p>
+              <p>检查最终结果时，用 <code>snapshot.consumed</code> 对照各请求的输出长度。A 的停止原因是 <code>natural_eos</code>，B 是 <code>pool_budget_exhausted</code>。两者都已经终止，只有 A 完成了它原本要生成的内容。</p>
+              <h4 id="arch-reproduce">在本地复现这 42 条事件</h4>
+              <p>把文件保存到项目根目录，执行下面的命令。每行依次打印事件序号、控制版本、事件名和请求 ID。计划属于整个池，计划行的请求 ID 为 <code>None</code>，具体目标在操作列表里。</p>
+              <div class="command"><code>PYTHONPATH=src python3 trace_example.py</code><button class="plain" data-action="snippet" aria-label="复制命令"><i data-icon="copy"></i></button></div>
+              <details class="trace-source"><summary>展开完整 Python 示例<i data-icon="chevron"></i></summary><div class="editor" id="trace-code"></div></details>
+              <button class="button" data-action="traceDownload">下载 trace_example.py</button>
+            </article>
+            <article class="arch-topic" data-topic="arch-policy" id="arch-policy" hidden>
+              <h3>Runner 何时调用你的算法？</h3>
+              <p>先看 <code>Runner.step()</code> 和 <code>rt.step()</code> 的区别。前者组织一次观察、决策和执行，后者只推进指定后端。<strong>策略没有被调用，也可能继续有 Token 输出。</strong>上次分配的余额足够时，后端可以继续用。</p>
+              <h4 id="arch-step">一次 Runner.step() 里发生了什么？</h4>
+              <figure class="arch-figure" id="arch-sequence-map" data-chart="sequence" aria-label="首次调度与第一个 Token 的调用时序图"></figure>
+              <ol class="call-chain">
+                <li><b>取快照</b><p>Runner 调用 <code>rt.snapshot("p")</code>。第一次拿到的是刚注册 A、B 的账户，总额 8、两条余额都为 0、事件序号 3、控制版本 2。</p></li>
+                <li><b>对齐事件</b><p><code>ContextBuilder.collect()</code> 只读取到快照的事件序号。快照之后才发生的变化留给下一轮，避免用未来的输出解释旧账本。</p></li>
+                <li><b>判断是否需要决策</b><p>首次运行、注册请求、已有计划成功提交、请求进入预算等待或终态、上轮冲突，都会触发决策。默认每累计新增 1024 个输出也触发一次，传 <code>every_tokens=None</code> 可以关闭周期触发。</p></li>
+                <li><b>调用 decide(ctx)</b><p>Runner 在账本锁外调用策略。第一次两条请求都符合条件，按注册顺序选 A，策略返回 <code>PolicyDecision((Grant("A", 2),))</code>。此刻还没有改动账本。</p></li>
+                <li><b>提交计划</b><p>Runner 给非空决策加上计划 ID、池 ID 和观察到的控制版本，形成 <code>CommandPlan</code>。运行时校验通过后才扣减池中未分配额度，并写入 <code>plan_applied</code>。空决策直接跳过这一步。</p></li>
+                <li><b>重新读账，再推进后端</b><p>先检查总额耗尽和全部终止，仍可推进时调用 <code>rt.step(backend_id)</code>。FakeBackend 为 A 申请许可、生成并结算第一个 Token。下一个循环会看到新的事件。</p></li>
+              </ol>
+              <h4 id="arch-policy-input">算法可以依赖哪些输入？</h4>
+              <table class="arch-table"><thead><tr><th>PolicyContext 字段</th><th>什么时候使用</th></tr></thead><tbody>
+                <tr><th><code>snapshot</code></th><td>看可用总额、当前请求、余额和状态。用本次快照重新计算候选，避免把上次的余额当成当前值。</td></tr>
+                <tr><th><code>events</code></th><td>从上次决策后累计的增量。轮转策略读取成功提交的 Grant，用事件序号更新最近服务顺序。</td></tr>
+                <tr><th><code>prefixes</code></th><td>需要模型已输出的 Token ID 时开启 <code>track_prefixes=True</code>，用 <code>ctx.prefixes.get(qid, ())</code> 处理还没有输出的请求。</td></tr>
+                <tr><th><code>query_data</code></th><td>调用方提供的只读特征。Workflow 默认提供 <code>sample_id</code> 和 <code>prompt_tokens</code>。操作指向内部 qid，参考答案只用于评估。</td></tr>
+                <tr><th><code>features</code></th><td>按需实现 <code>observations(context)</code>，在本次 <code>decide</code> 内读取临时视图。未请求时为 <code>None</code>。增量事件回调 <code>Runner.observe</code> 仍只接收事件。</td></tr>
+                <tr><th><code>last_result</code></th><td>上一次非空计划的回执，第一次为 <code>None</code>。不能仅凭上次返回了 Grant 就判定授权已经成功。</td></tr>
+              </tbody></table>
+              <h4 id="arch-hidden-state">怎样在授权前读取隐藏状态？</h4>
+              <p>已验证的 Qwen2.5-1.5B-Instruct 路径使用补丁版 vLLM 0.31.0、单卡单进程、BF16 和同步 V1 GPUModelRunner。启动前设置 <code>VLLM_USE_V2_MODEL_RUNNER=0</code>、<code>VLLM_ENABLE_V1_MULTIPROCESSING=0</code>。验收环境同时设置 <code>VLLM_USE_FLASHINFER_SAMPLER=0</code>。先检查 <code>rt.backend_capabilities().model_features</code>。</p>
+              <div class="project-map">
+                <div class="project-tabs" role="group" aria-label="单模型观测时序">
+                  <button data-moment="0">零额度观测</button><button data-moment="1">第 16 个提交后</button><button data-moment="2">续额后采样</button>
+                </div>
+                <div class="plan-body" id="observation" aria-live="polite"></div>
+              </div>
+              <p>在线生成和观测共享同一个请求、同一份基础权重与 KV。引擎只保留一个待采样向量，预测器读取副本。观测会占用计算时间，但不消耗输出额度。离线提取训练特征仍可单独使用 Transformers。</p>
+              <p>显式观测只读已知前缀，零授权时也能完成 Prefill。生成 16 个 Token 后，观测只补读最后一个已提交的 Token。续额后从保存的向量采样第 17 个 Token，仍使用同一个请求和 KV。普通 <code>step()</code> 不会推动零授权请求。</p>
+              <p>GreedyFinish、KnapsackFinish 和 GreedyGain 从生成后端读取同一批请求的初始隐藏状态。首轮预测使用各自的预测头。GreedyFinish 随后复用分布，另两种方法在首次计划生效时固定整批配额。零配额题可能已完成观测 Prefill，推理输出为 0。LiveFinish 和 LiveCorrect 按已提交长度缓存各自的完成曲线。LiveCorrect 在自然 EOS 和合规概率上加入条件正确率，默认每轮最多 8 题各 16 Token。LiveGain 从当前隐藏状态预测 17 个端点的最终正确率，使用相对立即作答的净收益，每轮最多给 8 题各 16 Token。需要在注册后通过观测一次确定配额时，可在 Workflow 中使用 <code>DeferredFixed</code>。完整示例见源码中的 <code>docs/guides/backend.md</code>。</p>
+              <h4 id="arch-rounds">把决策和回放逐行对应</h4>
+              <p>RoundRobin 先算还有几个可用位置，再排除已经有余额、仍有在途、暂停或结束的请求。符合条件的请求中，最久没拿到授权的优先。每次发放量受时间片、池中未分配量和请求剩余上限三者约束。</p>
+              <table class="arch-table decisions"><thead><tr><th>快照序号</th><th>本轮发放</th><th>为什么选它</th></tr></thead><tbody>
+                <tr><td>3</td><td>A +2</td><td>都没拿过额度，按注册顺序选 A。</td></tr>
+                <tr><td>11</td><td>B +2</td><td>A 的首轮额度已用完，B 尚未获得过服务。</td></tr>
+                <tr><td>19</td><td>A +2</td><td>B 刚被服务，A 等待更久。A 实际只再用 1 个。</td></tr>
+                <tr><td>25</td><td>B +2</td><td>A 已结束，池里有 3 个可用额度，时间片上限为 2。</td></tr>
+                <tr><td>33</td><td>B +1</td><td>可用额度只有 1 个，最后一轮无需凑满时间片。</td></tr>
+              </tbody></table>
+              <p>表中只列非空计划。举例来说，第一个 Token 结算后，上次的 <code>plan_applied</code> 会再次触发策略。此时 A 还持有 1 个额度，已占满唯一位置，所以策略返回空决策，后端仍能继续生成。</p>
+              <div class="arch-tip"><b>把算法改成自己的排序规则</b><p>保留候选筛选和上限检查，只替换排序依据。<a href="#develop" data-lesson="1">LeastServed 示例</a>按已消耗量排序。带状态的策略要等到提交成功再更新记录。需要前缀预测时，再阅读<a href="#arch-events">事件与观测</a>。</p></div>
+              <p class="path">src/vbl/control/runner.py · Runner._step / _plan<br>src/vbl_policies/round_robin/policy.py · RoundRobinPolicy.decide<br>src/vbl_policies/common/scheduling.py · candidates / ServiceOrder / grants</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-runtime" id="arch-runtime" hidden>
+              <h3>怎样保证预算既不超发也不丢失？</h3>
+              <p>运行时为每个池维护一份账本。策略拿到的是只读副本，后端拿到的是申请许可的接口。两者都不能直接写账户。这样，即使策略还在计算、后端已经往前生成，最后仍有一个地方检查操作能否成立。</p>
+              <h4 id="arch-invariant">同一份预算的四种去向</h4>
+              <div class="formula"><code>total_budget = unallocated + Σ(remaining + in_flight + consumed)</code></div>
+              <p>求和覆盖池里的所有请求。以回放第一个许可发出后为例，池里有 6 个未分配，A 有 1 个余额、1 个在途、0 个消耗，B 三项均为 0，合计 8。模型接受这次输出后，在途减 1，消耗加 1，池中未分配量保持 6。</p>
+              <p>每条请求还满足 <code>remaining + in_flight + consumed ≤ hard_cap</code>。因此判断还能发多少时，要扣除已发但尚未消费的部分。v0.3 对每条请求最多允许 1 个在途 Token。</p>
+              <details class="ledger" open>
+                        <summary><i data-icon="calculator"></i>动手试一笔独立的预算交易 <code>Grant · reserve · settle</code><i data-icon="chevron"></i></summary>
+                        <div class="ledger-body">
+                          <p>试着在总额为 10 的池里给 A 发放额度，观察每一步的账户变化。四项数字之和始终为 10。</p>
+                          <figure class="arch-figure" id="arch-ledger-map" data-chart="ledger" aria-label="预算流转图"></figure>
+                          <div class="ledger-actions"></div>
+                          <p id="ledger-note" aria-live="polite"></p>
+                        </div>
+                      </details>
+              <h4 id="arch-transaction">为什么多条操作要一起提交？</h4>
+              <p>假设池里没有可用额度，A 还剩 2 个，B 没有余额。你希望把 A 的 2 个转给 B。可以调用 <code>Transfer("A", "B", 2)</code>，或者把回收和再发放放进一个计划。</p>
+              <div class="command"><code>rt.apply("p", Reclaim("A", 2), Grant("B", 2))</code><button class="plain" data-action="snippet" aria-label="复制操作片段"><i data-icon="copy"></i></button></div>
+              <p>事务先复制本次涉及的账户，按参数顺序试算。先回收使池里可用额度变成 2，第二步才能发给 B。如果 B 距离硬上限只剩 1 个，第二步校验失败，整笔拒绝，A 原有的 2 个也不会被扣走。</p>
+              <div class="arch-tip"><b>同一计划里的 Finish 有个时序细节</b><p>结束请求时自动归还余额发生在提交阶段。若还想在这笔计划中立即复用 A 的余额，需要先显式 Reclaim，再 Finish 和 Grant。已在途的部分不能回收。</p></div>
+              <h4 id="arch-version">为什么需要两个版本条件？</h4>
+              <p><code>control_version</code> 追踪注册、控制计划提交和终止等变化。普通预留和结算只推进 <code>event_sequence</code>。如果每次输出都使控制计划过期，耗时较长的算法很难提交结果。</p>
+              <p>假设算法用 A 的前 1 个 Token 做预测，而提交时 A 已经生成了第 2 个。此时控制版本可能没变。把 <code>expected_consumed={"A": 1}</code> 写进 PolicyDecision，就能让依赖旧前缀的计划发生冲突。若排序依赖多个请求的前缀，应覆盖所有相关请求。</p>
+              <table class="arch-table"><thead><tr><th>回执</th><th>下一步</th></tr></thead><tbody>
+                <tr><th>APPLIED</th><td>操作已经生效。根据回执或成功事件更新策略状态。</td></tr>
+                <tr><th>CONFLICT</th><td>控制版本或消费条件过期时，Runner 下一步重新观察并用新 ID 提交。连续 16 次冲突会抛出 NoProgress。</td></tr>
+                <tr><th>REJECTED</th><td>金额、目标或上限等条件不合法。Runner 抛出 PlanRejected，先检查计划内容。</td></tr>
+              </tbody></table>
+              <p>相同计划 ID、相同内容的重试会返回首次回执，包括拒绝和冲突。改变内容后复用旧 ID 会冲突。需要自己管理版本时使用 <code>apply_plan()</code>。手动同步提交可以用 <code>apply()</code>。</p>
+              <p class="path">src/vbl/core/ledger.py · Pool.snapshot / finalize / assert_invariants<br>src/vbl/core/transaction.py · apply / check_grant<br>tests/runtime/test_core.py · tests/runtime/test_boundaries.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-backend" id="arch-backend" hidden>
+              <h3>额度用完后，为什么还能接着生成？</h3>
+              <p>调用 <code>add_query()</code> 时，Runtime 先在池中开户，再把请求和 BudgetGate 交给后端。模型侧的输入、已生成的输出、KV 缓存与采样状态由后端保存。暂停期间只要后端保留这条请求，续额就可以从原位置继续。</p>
+              <h4 id="arch-permit">从余额到输出，为什么还需要一次预留？</h4>
+              <p>后端发现请求有余额后，另一个控制线程可能立即暂停该请求。<code>is_eligible()</code> 只能提示它可能可运行。<code>reserve()</code> 在池锁内重新检查并扣住一份额度，才是执行前的最终授权。</p>
+              <ol class="call-chain">
+                <li><b>尝试 reserve(qid)</b><p>返回 <code>Blocked</code> 就跳过本轮，保留请求。返回 <code>Closed</code> 就停止申请许可。只有拿到 <code>Permit</code> 才进入可能产生输出的计算。</p></li>
+                <li><b>后端执行计算</b><p>模型计算在账本锁外进行。Prefill 处理输入并建立后续生成需要的缓存，单独统计。输出预算只计算实际接受的输出 Token。</p></li>
+                <li><b>恰好结清这张许可</b><p>收到一个输出就用 <code>settle()</code> 提交许可 ID、计数 1 和准确的 Token ID。确认本次没有接受输出才能 <code>refund()</code>。相同内容可以重试，同一许可换内容重试会报冲突。</p></li>
+              </ol>
+              <h4 id="arch-lifecycle">先看生命周期，再看执行状态</h4>
+              <p><code>lifecycle</code> 回答请求是否还能继续接收控制。<code>status</code> 描述它此刻在做什么。A 用完头两个 Token 时仍为 OPEN，只是处于 waiting_budget。拿到下一轮额度后又变为 ready。</p>
+              <table class="arch-table state-table"><thead><tr><th>状态</th><th>含义与可用操作</th></tr></thead><tbody>
+                <tr><th>ready</th><td>开放、有余额、未暂停、无在途，下一步可申请许可。</td></tr>
+                <tr><th>running</th><td>有一个许可在途，账户里还有余额。先结算该许可。</td></tr>
+                <tr><th>budget_draining</th><td>最后一个余额已被预留。它可能成为实际消耗，也可能退回，等结算后再判断。</td></tr>
+                <tr><th>waiting_budget</th><td>余额和在途都为 0。默认 WAIT 模式下可用 Grant 续额。</td></tr>
+                <tr><th>held</th><td>被策略暂停。Resume 只解除暂停，Grant 只增加余额。两个条件同时存在时，两种操作都需要。</td></tr>
+                <tr><th>closing</th><td>已禁止发新许可，等待旧许可结清。取消不能撤回在途输出，已接受的 Token 仍需计费。</td></tr>
+                <tr><th>terminal</th><td>余额已归还、在途为零。请求不可复活，读取结果后需要新生成就注册新请求。</td></tr>
+              </tbody></table>
+              <div class="arch-tip"><b>如何确认续跑没有重复处理提示词？</b><p>执行项目示例，比较续额前后的 <code>request_identity</code> 和 <code>prefill_count</code>。示例用完 2 个额度后等待，再生成到 5 个。它断言请求身份相同且只做一次 Prefill。FakeBackend 模拟计数，真实 KV 行为还需在具体引擎上验证。</p></div>
+              <div class="command"><code>PYTHONPATH=src python3 examples/01_manual_control.py</code><button class="plain" data-action="snippet" aria-label="复制运行命令"><i data-icon="copy"></i></button></div>
+              <h4 id="arch-cleanup">终止后谁来释放资源？</h4>
+              <p>自然结束、达到硬上限、主动 Finish 或取消都可能触发终止。若 EOS 与同一执行边界的截断同时发生，确认的 EOS 优先。<code>Exhaustion.FINISH</code> 还会在推进或申请许可时结束没有余额、没有在途且未暂停的请求，首次推进前就应发放初始额度。</p>
+              <p>同一后端的提交、推进与清理由运行时串行处理。执行线程调用 <code>cleanup()</code> 时先归档结果，再释放引擎资源。<code>close_pool()</code> 关闭池并发起结束。全部结清后 <code>release_pool()</code> 删除索引、结果和回执。使用手动入口时，在释放池之前取走需要的结果。</p>
+              <p class="path">src/vbl/runtime.py · add_query / step / cleanup<br>src/vbl/core/gate.py · reserve / settle<br>src/vbl/core/lifecycle.py · Account<br>src/vbl/backends/base.py · BackendAdapter / Gate</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-events" id="arch-events" hidden>
+              <h3>怎样用事件还原一次决策？</h3>
+              <p>快照告诉你此刻还剩多少，事件告诉你从上次观察到现在发生了什么。两条不同的路径可以得到相同的余额。举例来说，余额归零可能是最后一个 Token 被预留，也可能是策略主动收回了额度。</p>
+              <h4 id="arch-event-sequence">从日志里读出 A 的最后一步</h4>
+              <p>下面是<a href="#arch-trace">小批次回放</a>中真实发生的连续事件。A 此前已经输出 2 个，B 也已输出 2 个，池里还有 4 个未分配。留意结算和归还的顺序。</p>
+              <div id="arch-event-sample" class="event-list"></div>
+              <p>事件 23 记录第 3 个输出被接受。事件 24 才告诉我们 A 还退回了 1 个。它们发生在同一次加锁结算内，外部读取快照时会看到结清后的结果。只汇总 <code>tokens_committed</code> 可以核对消耗，要追踪剩余预算的去向还需读取 <code>query_terminal</code> 的 <code>recycled</code>。</p>
+              <h4 id="arch-cursor">怎样避免快照和事件错位？</h4>
+              <p>每个池有独立的事件序号。先取得快照，再只读到它的 <code>event_sequence</code>，把后续事件留给下次观察。以下片段放在池已创建、尚未释放的位置。连续观察时复用同一订阅，每次 drain 会推进它的游标。</p>
+              <div class="command"><code>sub = rt.subscribe("p", after=0)
+try:
+    snap = rt.snapshot("p")
+    events = sub.drain(until=snap.event_sequence)
+    for event in events:
+        print(event.sequence, event.kind, event.query_id)
+finally:
+    sub.close()</code><button class="plain" data-action="snippet" aria-label="复制订阅片段"><i data-icon="copy"></i></button></div>
+              <p>省略 <code>after</code> 会从订阅时的最新位置开始，只看以后发生的事。传 0 会从建池开始读取。日志默认最多保留 16384 条事件。游标早于最旧可读位置时会抛出 <code>EventGap</code>，需要提高读取频率或容量，丢失的历史不能靠当前快照还原。</p>
+              <h4 id="arch-observers">按需求选择观测接口</h4>
+              <dl class="concepts">
+                <dt>只看进度</dt><dd><code>rt.token_counts("p")</code> 直接读取账本里的已接受数量，不访问后端，也不复制全部输出。</dd>
+                <dt>做调度</dt><dd>在 <code>decide(ctx)</code> 读 <code>ctx.snapshot</code> 和 <code>ctx.events</code>。需要前缀时，ContextBuilder 只累计成功提交的 Token ID，到决策时才生成只读视图。</dd>
+                <dt>核对计划</dt><dd>查看 <code>runner.history</code> 的 based_on、result、diagnostics 和 planning_seconds。只有非空计划进入 history，不能用它代替总决策次数。</dd>
+                <dt>记录实验</dt><dd>用 Runner 的 <code>observe</code> 轻量统计，或用 <code>JsonlRecorder</code> 记录诊断信息。Workflow 可传 <code>event_dir</code>。日志用于检查实验过程，不提供进程崩溃恢复。</dd>
+              </dl>
+              <p class="path">src/vbl/control/context.py · ContextBuilder.collect<br>src/vbl/observation/events.py · Journal / Subscription<br>src/vbl/observation/recorder.py · JsonlRecorder<br>tests/runtime/test_observability.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-debug" id="arch-debug" hidden>
+              <h3>改哪一层，怎样验证？</h3>
+              <p>先确定要改变的行为。若输入、模型和评分方式都不变，只想改变“谁先生成、每次生成多少”，从策略层开始就够了。先用 FakeBackend 把边界条件跑通，再接入工作流和真实模型。</p>
+              <h4 id="arch-extensions">按改动目标找源码</h4>
+              <table class="arch-table"><thead><tr><th>开发目标</th><th>修改入口与需要保持的接口</th></tr></thead><tbody>
+                <tr><th>新分配算法</th><td>实现 <code>Policy.decide(ctx)</code>，返回 <code>PolicyDecision</code>。先交给 Runner 验证。参考 <code>src/vbl_policies/round_robin/</code>。</td></tr>
+                <tr><th>新预测器</th><td>在方法包内实现特征提取、训练和推理，版本化权重放在 artifacts/predictors/。用工厂按批次构造策略，按需声明 <code>needs_prompt</code> 和 <code>track_prefixes</code>。参考 <code>src/vbl_policies/preparation.py</code>。</td></tr>
+                <tr><th>更换数据集</th><td>在 <code>src/vbl_datasets/</code> 映射字段，保留稳定样本 ID，分别给出任务输入和参考标签。</td></tr>
+                <tr><th>更换任务</th><td>在 <code>src/vbl_tasks/</code> 定义提示词、答案协议与补答要求。改变正确性判断时在 <code>src/vbl_evaluation/</code> 提供对应评分器。</td></tr>
+                <tr><th>更换模型</th><td>用 <code>src/vbl/models/</code> 中的适配器处理模板、特殊 Token 和上下文上限，保持请求和结果格式一致。</td></tr>
+                <tr><th>更换引擎</th><td>实现 <code>BackendAdapter</code>，声明后端能力，验证逐 Token 许可、等待时保留状态、输出 ID 和释放逻辑。先看 <code>tests/backends/test_backend_contract.py</code>。</td></tr>
+              </tbody></table>
+              <h4 id="arch-route-choice">选择算法的接入位置</h4>
+              <dl class="concepts">
+                <dt>手动控制</dt><dd>用 <code>rt.apply()</code> 和 <code>rt.step()</code> 验证单次操作。适合外部系统决定何时续额或暂停的场景。</dd>
+                <dt>自动调度</dt><dd>把实例传给 <code>Runner(rt, pool_id, policy)</code>。用固定长度构造短请求、长请求、预算不足和提前结束等用例，断言每条输出、终止原因与总账。</dd>
+                <dt>任务实验</dt><dd>单次实验可以直接传 <code>reasoning_policy</code>。跨批次使用有状态策略时，用 <code>reasoning_policy_factory</code> 为每批创建独立对象。两种参数互斥。</dd>
+              </dl>
+              <h4 id="arch-troubleshooting">调度停住了，先查哪里？</h4>
+              <p><strong>先看总账。</strong>若 <code>snapshot.exhausted</code> 为真，所有额度都已经实际消耗，并且没有在途许可。Runner 优先返回 BUDGET_EXHAUSTED。若全部请求已终止且没耗尽，返回 COMPLETE。仅仅 <code>unallocated == 0</code> 还不能判断已经耗尽，余额可能仍在其他请求手里。</p>
+              <p><strong>再看每条请求。</strong>WAITING_FOR_CONTROL 表示还有开放请求但当前无法推进。检查 <code>blockers</code> 和 <code>in_flight</code>。缺预算就发放，暂停就恢复。直接使用 Runner 时可以干预后再次调用 run。同步 Workflow 遇到该状态会抛出 NoProgress 并清理池。</p>
+              <p><strong>最后看计划回执。</strong>如果有余额却计划被拒，核对目标是否已终止、操作是否跨池、金额是否为正整数、是否触碰上限。反复冲突时查看 <code>runner.history</code>，确认策略有没有基于过时前缀提交，或在提交前就改变了内部队列。</p>
+              <div class="arch-tip"><b>最小验证清单</b><p>在池释放之前调用 <code>rt.assert_invariants()</code>，核对每条请求的 <code>len(result.token_ids) == query.consumed</code>。对本例再检查 A、B 各自只 Prefill 一次，以及 A 的归还额为 1。下一步可直接运行<a href="#develop" data-lesson="2">自定义策略的 Runner 测试</a>。</p></div>
+              <p class="path">tests/runtime/test_control.py · tests/runtime/test_observability.py · tests/workflows/test_workflow_boundaries.py<br>docs/guides/policy.md · docs/guides/backend.md · docs/guides/extension.md</p>
+            </article>
+            <div class="reading-nav"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="chapter wrap" id="integration">
+      <div class="chapter-header">
+        <div><h2><i data-icon="terminal"></i>接入实战</h2><p>从两道样例题开始，换掉数据集、模型或调度策略，查看对应的代码变化。每种组合都能下载完整脚本。需要批量比较时，查看<a class="project-link" href="#arch-experiment-methods">正式实验矩阵</a>。</p></div>
+      </div>
+      <div class="experiment-grid">
+        <form id="experiment-config" class="experiment-config">
+          <div class="field"><label for="exp-data">数据集</label><select id="exp-data" name="data">
+            <option value="custom">JSONL · 项目样例</option>
+            <option value="gsm8k">GSM8K · 格式样例</option>
+            <option value="own">我的 JSONL 文件</option>
+          </select></div>
+          <fieldset id="own-fields" hidden disabled>
+            <legend>数据字段映射</legend>
+            <label>文件路径<input name="file" value="data/my_math.jsonl"></label>
+            <label>数据集版本<input name="version" value="math-v1"></label>
+            <label>数据划分<input name="split" value="test"></label>
+            <label>样本 ID 字段<input name="id" value="uid"></label>
+            <label>题目字段<input name="question" value="problem_text"></label>
+            <label>答案字段（可留空）<input name="answer" value="target"></label>
+            <p>填写本地路径和字段名即可，文件由 Python 在你的机器上读取。答案字段留空可仅做推理。</p>
+          </fieldset>
+          <div class="field"><label for="exp-format">数值任务</label><select id="exp-format" name="format">
+            <option value="boxed">方框答案 · boxed</option><option value="hash">井号答案 · ####</option>
+          </select></div>
+          <div class="field"><label for="exp-model">模型</label><select id="exp-model" name="model">
+            <option value="fake">脚本模型 · FakeBackend</option>
+            <option value="qwen">Qwen2.5-1.5B-Instruct</option>
+            <option value="deepseek">DeepSeek-R1-Distill-Qwen-1.5B</option>
+            <option value="local">其他本地语言模型</option>
+          </select></div>
+          <div class="field" id="exp-engine-label" hidden><label for="exp-engine">推理后端</label><select id="exp-engine" name="engine">
+            <option value="cpu">Transformers · CPU</option><option value="cuda">Transformers · CUDA</option><option value="vllm">补丁版 vLLM · CUDA</option>
+          </select></div>
+          <div class="field"><label for="exp-method">调度策略</label><select id="exp-method" name="method">
+            <option value="fixed">Fixed · 固定分配</option><option value="round_robin">RoundRobin · 轮转分配</option>
+            <option value="least_served">LeastServed · 自定义策略</option>
+          </select></div>
+          <p id="exp-alert" role="alert" hidden>请补全文件信息和输入字段。ID、题目和答案须使用不同的字段名。</p>
+          <p id="experiment-help" aria-live="polite"></p>
+          <button type="button" id="exp-download" class="button primary">下载完整脚本 vbl_demo.py</button>
+        </form>
+        <div id="experiment-output">
+          <div class="piece-tabs" role="group" aria-label="查看整段或分层代码">
+            <button data-part="all">完整脚本</button><button data-part="data">数据</button><button data-part="task">任务</button><button data-part="model">模型</button><button data-part="method">策略</button><button data-part="run">执行</button><button data-part="evaluate">评估</button>
+          </div>
+          <div class="editor" id="experiment-code"></div>
+          <h4>保存到项目根目录后运行</h4>
+          <div class="command"><code id="experiment-command"></code><button class="plain" data-action="snippet" aria-label="复制运行命令"><i data-icon="copy"></i></button></div>
+          <p id="experiment-check"></p>
+        </div>
+      </div>
+      <div class="exp-steps">
+        <div><a href="#arch-dataset">先检查字段</a><p>保持脚本模型，切换两种样例格式。它们应生成相同的题目与答案，只有字段映射和样本键不同。</p></div>
+        <div><a href="#arch-model">再接本地模型</a><p>保持题目与任务不变，选择本地权重和后端。检查输入长度、EOS 和生成内容，再比较预算使用情况。</p></div>
+        <div><a href="#arch-evaluation">最后检查归档</a><p>每次运行在系统临时目录下创建独立目录。对照事件、预测和评分结果，必要时离线重评。</p></div>
+      </div>
+    </section>
+    <section id="demo" class="chapter demo wrap">
+      <div class="chapter-header">
+        <div>
+          <h2><i data-icon="pulse"></i>预算调度演示</h2>
+          <p>两条请求共享 256 个 Token。请求 A 提前结束后，剩余预算如何分配？</p>
+        </div>
+        <div class="segments" role="group" aria-label="切换演示策略">
+          <button data-method="fixed">Fixed</button>
+          <button data-method="round_robin" aria-pressed="true">RoundRobin</button>
+        </div>
+      </div>
+      <div class="simulator">
+        <div class="dashboard">
+          <div class="pool">
+            <div class="pool-title"><i data-icon="database"></i>Token 预算池</div>
+            <div class="num"><b id="spent">0</b> / 256 <span>已消耗</span></div>
+          </div>
+          <div class="meter" id="pool-meter" role="meter" aria-label="已消耗 Token" aria-valuemin="0" aria-valuemax="256">
+            <div class="pool-a"></div><div class="pool-b"></div>
+          </div>
+          <div class="queries">
+            <div class="query a"><div class="q-title"><span>请求 A</span><small id="status-a"></small></div><div class="track"><div></div></div><b id="count-a">0</b></div>
+            <div class="query b"><div class="q-title"><span>请求 B</span><small id="status-b"></small></div><div class="track"><div></div></div><b id="count-b">0</b></div>
+          </div>
+          <div class="accounting"><span>可分配 <b id="free"></b></span><span>请求余额 <b id="reserved"></b></span>
+            <label>请求 A 长度
+              <select id="length" aria-label="请求 A 的自然长度（Token）"><option>24</option><option selected>50</option><option>96</option><option>160</option></select>
+            </label>
+          </div>
+          <p id="event" class="event" aria-live="polite"></p>
+          <div class="controls">
+            <button class="play" data-action="play" aria-label="播放"></button>
+            <button class="plain" data-action="step" aria-label="下一步" title="下一步"><i data-icon="step"></i></button>
+            <button class="plain" data-action="reset" aria-label="重置演示" title="重置演示"><i data-icon="reset"></i></button>
+            <input type="range" aria-label="演示进度" id="scrubber" min="0" value="0">
+            <output for="scrubber" id="frame"></output>
+          </div>
+        </div>
+        <div class="editor" id="sim-code"></div>
+      </div>
+      <p class="caption"><i data-icon="info"></i>回放来自 FakeBackend 的实测快照，按 16 个生成步和提前结束的时点采样。B 的自然长度为 300，两个请求的硬上限均为 256。</p>
+    </section>
+    <section id="develop" class="wrap chapter">
+      <div class="chapter-header"><div><h2><i data-icon="code"></i>算法开发</h2><p>先手动续额，再编写调度算法，让已消耗 Token 最少的请求优先获得额度。</p></div></div>
+      <div class="lessons" role="group" aria-label="选择开发步骤"></div>
+      <div class="guide-grid">
+        <article id="lesson"></article><div class="editor" id="guide-code"></div>
+      </div>
+    </section>
+    <section id="policies" class="band">
+      <div class="wrap chapter">
+        <div class="chapter-header">
+          <div><h2><i data-icon="grid"></i>内置策略库</h2><p>前两种策略无需训练，其余六种各自加载专用预测器。展开查看决策依据和接入代码。</p></div>
+          <div class="segments" role="group" aria-label="按预测时机筛选">
+            <button data-filter="all" aria-pressed="true">全部</button>
+            <button data-filter="none">无预测</button>
+            <button data-filter="initial">开局预测</button>
+            <button data-filter="live">逐轮预测</button>
+          </div>
+        </div>
+        <div class="policy-list"></div>
+        <p class="caption"><i data-icon="info"></i>预测型方法需先准备匹配的模型和检查点。训练与实验配置见项目中的 docs/guides/dynamic.md。</p>
+      </div>
+    </section>
+    <section class="wrap chapter" id="reference">
+      <div class="chapter-header"><div><h2><i data-icon="book"></i>API 参考</h2><p>按开发任务查找入口、关键参数与常见边界条件。</p></div></div>
+      <div id="api-list"></div>
+    </section>
+  </main>
+  <footer><div class="wrap"><a href="#overview" class="brand"><img src="brand.svg" alt="" width="26" height="26">VBL Runtime</a><span>0.3.0.dev0 · Python 3.10+</span><a href="#overview">返回顶部</a></div></footer>
+  <dialog id="search-dialog" aria-label="搜索开发者指南">
+    <div class="search-bar"><i data-icon="search"></i><input type="search" id="search-input" placeholder="搜索章节、策略或 API" autocomplete="off" aria-label="搜索关键词"><button class="plain" data-action="close" aria-label="关闭搜索"><i data-icon="close"></i></button></div>
+    <div id="results"></div>
+  </dialog>
+  <dialog id="code-dialog" aria-label="完整示例"><div class="editor" id="full-code"></div></dialog>
+  <dialog id="chart-dialog" aria-label="放大架构图"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

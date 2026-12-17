@@ -1,0 +1,8 @@
+{
+  "data_root": "data",
+  "model_root": "models",
+  "artifact_root": "artifacts",
+  "result_root": "results",
+  "log_root": "logs",
+  "cache_root": ".cache"
+}

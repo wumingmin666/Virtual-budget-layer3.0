@@ -1,0 +1,50 @@
+{
+  "version": "v1",
+  "source": {
+    "dataset_name": "openai/gsm8k",
+    "config_name": "main",
+    "revision": "740312add88f781978c0658806c59bc2815b9866",
+    "fingerprints": {
+      "train": "c6f812ae33c9159d",
+      "test": "59ec1b7f9357c7a2"
+    }
+  },
+  "split_seed": 42,
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "samples": 6000,
+      "sha256": "38b5b612d45f148584f70ac405503a9d0e40cb94a8caf4b90710add788db8973"
+    },
+    "validation": {
+      "file": "validation.jsonl",
+      "samples": 700,
+      "sha256": "93e97a129bbcfd86520418eff0cbf479fdc8b0bfbd2864bf7bc4dced701951a5"
+    },
+    "calibration": {
+      "file": "calibration.jsonl",
+      "samples": 709,
+      "sha256": "cfa494244dd8175d1646dd8ce084fdd7c5b35606c5c1636ca03091a18f48f85f",
+      "offset": 64,
+      "source_samples": 773
+    },
+    "test": {
+      "file": "test.jsonl",
+      "samples": 1319,
+      "sha256": "307f5eefa821579c4b4bb0874a3c3c9b380e1f3bec766a125eecb78810d7cf4b"
+    },
+    "development": {
+      "file": "calibration.jsonl",
+      "samples": 64,
+      "sha256": "cfa494244dd8175d1646dd8ce084fdd7c5b35606c5c1636ca03091a18f48f85f",
+      "source_samples": 773
+    }
+  },
+  "training_identity": {
+    "train_count": 6000,
+    "validation_count": 700,
+    "dataset_sha256": "71bc09d40679cd92c1f6eed773e7bcc99d0de94b7ddedad630660550a66f3591",
+    "validation_sha256": "39b922cdea5482ffd1eb7173590f7a048f0c38001445b26f41f3283c85a3173f",
+    "partition_sha256": "dd505f4230fb948b543e3797ea525db9877355aa8b3223bc486e01a7e919e590"
+  }
+}

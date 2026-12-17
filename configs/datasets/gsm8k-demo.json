@@ -1,0 +1,6 @@
+{
+  "format": "gsm8k",
+  "path": "examples/data/gsm8k_sample.jsonl",
+  "dataset_id": "gsm8k-demo-v1",
+  "split": "test"
+}

@@ -1,0 +1,53 @@
+# 更换数据集、模型和推理引擎
+
+需要补答与评分时，直接修改[数据配置](../../configs/datasets/custom.json)并使用[数值工作流](task-workflow.md)。下文的示例 08 和 09 仍可独立演示单阶段批量生成。
+
+## 1. 两种 JSONL 格式
+
+[小型示例](../../examples/generation.py) 在应用侧把两套字段映射到 `Sample(id, question, reference)`。样例使用自行编写的两道题，仅演示字段形状，不代表官方数据集成绩。
+
+```json
+{"problem_id":"demo-1","question":"What is 7 times 8?","gold_answer":"56"}
+```
+
+```json
+{"id":"demo-1","problem":"What is 7 times 8?","solution":56}
+```
+
+整个数据文件内 ID 必须唯一且非空，题目不能为空，标签可以缺省。`build_requests` 只将 question 渲染进 Prompt。Task 工作流将参考答案单独交给 Evaluator。
+
+```bash
+export VBL_MODEL=models/llm/Qwen2.5-1.5B-Instruct
+export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1
+# 加载一次模型，按两种格式各完成一批
+.venv/bin/python examples/08_switch_dataset.py --budget 16
+# 选择自定义格式，覆盖输入文件
+.venv/bin/python examples/08_switch_dataset.py --format custom   --data examples/data/custom_sample.jsonl --budget 16
+```
+
+相同任务换字段时，在示例的 FIELDS 注册新映射即可。示例一次把整个文件作为一个批次提交，默认后端驻留 32 条。大文件应在应用侧分批读取，逐批调用 run_fixed。按题设预算时，尾批总额应按实际条数计算。
+
+新增题型时实现 `vbl_tasks.Task`、`AnswerContract` 和 `vbl_evaluation.Scorer`。任务构造消息并声明格式，契约分别解析自然输出和纯补答输出，评分器只比较解析结果与参考值。单次补答的工作流和预算逻辑可以复用。
+
+## 2. 模型切换
+
+```bash
+.venv/bin/python examples/09_switch_model.py   --model models/llm/Qwen2.5-1.5B-Instruct --budget 16
+.venv/bin/python examples/09_switch_model.py   --model models/llm/DeepSeek-R1-Distill-Qwen-1.5B --budget 16
+```
+
+脚本打印模型路径、实际 EOS 集合、上下文限制和首条渲染后的输入。使用没有敏感内容的样例。两套本地权重的架构都是 Qwen2ForCausalLM，但第二个模型的模板会加入 `<think>`。生成请求不得复用另一模型的 Token IDs。
+
+ModelAdapter 读取本地 tokenizer、模型配置和 generation_config。`render(text)` 默认使用原生 Chat Template，`policy="explicit"` 同时传入 system_prompt，`policy="none"` 发送空 system 消息，`policy="preformatted"` 直接使用预格式化文本。无模板时选择预格式化输入。空 system 消息是否受支持取决于模型模板。
+
+自动上下文上限取模型和 Tokenizer 有效声明的较小者，忽略异常超大哨兵值。显式限制不得超过该上限。输入长度加 hard_cap 超限会报错，不自动截断。模板、EOS 和 Tokenizer 的改变会影响相同预算能表达的内容，跨模型比较时应保存这些配置。
+
+## 3. 切换后端或算法
+
+```bash
+PYTHONPATH=.deps/vllm:src .venv/bin/python examples/08_switch_dataset.py   --backend vllm --format custom --model models/llm/Qwen2.5-1.5B-Instruct
+```
+
+后端变化时保留 Fixed、样本和通用请求，只调整引擎构造及环境。结构化生成要求见[后端能力表](backend.md)。换算法时直接使用 Runner 加载新的 Policy，见[策略指南](policy.md)。
+
+切换模型时需要为学习型方法重新核对预测器所有者、基础模型指纹、模板、输入特征和生成协议。三个初始预测方法及 LiveFinish、LiveCorrect、LiveGain 均要求生成后端支持匹配的隐藏状态协议，训练时才使用离线特征提取器。相同隐藏维度无法证明权重可以复用。需要从生成后端读取隐藏状态时，先核对并检查 `model_features`，再对精确前缀做数值验证。Fixed 无需预测器。

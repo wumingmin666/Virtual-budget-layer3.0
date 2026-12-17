@@ -1,0 +1,495 @@
+--- a/vllm/v1/core/sched/output.py
++++ b/vllm/v1/core/sched/output.py
+@@ -314,6 +314,10 @@
+     # Number of spec tokens to schedule for the next step.
+     num_spec_tokens_to_schedule: int = 0
+ 
++    # VBL synchronous local executor only. No KV input is scheduled for sampling.
++    vbl_observe: bool = False
++    vbl_samples: dict[str, "torch.Tensor"] | None = None
++
+     @classmethod
+     def make_empty(cls) -> "SchedulerOutput":
+         return cls(
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -87,8 +87,13 @@
+         mm_registry: MultiModalRegistry = MULTIMODAL_REGISTRY,
+         include_finished_set: bool = False,
+         log_stats: bool = False,
++        vbl_gate: Any | None = None,
+     ) -> None:
+         self.vllm_config = vllm_config
++        self.vbl_hooks = None
++        if vbl_gate is not None:
++            from vbl.backends.vllm_hooks import SchedulerHooks
++            self.vbl_hooks = SchedulerHooks(vbl_gate, vllm_config)
+         self.scheduler_config = vllm_config.scheduler_config
+         self.cache_config = vllm_config.cache_config
+         self.lora_config = vllm_config.lora_config
+@@ -629,6 +634,9 @@
+         req_index = 0
+         while req_index < len(self.running) and token_budget > 0:
+             request = self.running[req_index]
++            if self.vbl_hooks and not self.vbl_hooks.eligible(request):
++                req_index += 1
++                continue
+             if input_budget <= draft_slots:
+                 break
+ 
+@@ -760,6 +768,8 @@
+                     ):
+                         break
+ 
++                    if self.vbl_hooks:
++                        self.vbl_hooks.capacity_failure()
+                     # The request cannot be scheduled.
+                     # Preempt the lowest-priority request.
+                     if self.policy == SchedulingPolicy.PRIORITY:
+@@ -816,6 +826,11 @@
+                 # Cannot schedule this request.
+                 break
+ 
++            if self.vbl_hooks and not self.vbl_hooks.schedule(
++                request, num_new_tokens, request.num_computed_tokens
++            ):
++                req_index += 1
++                continue
+             # Schedule the request.
+             scheduled_running_reqs.append(request)
+             prefill_scheduled |= request.is_prefill_chunk
+@@ -894,6 +909,9 @@
+                     break
+ 
+                 request = request_queue.peek_request()
++                if self.vbl_hooks and not self.vbl_hooks.eligible(request):
++                    skip_request(request_queue)
++                    continue
+                 request_id = request.request_id
+ 
+                 ready_to_schedule = self._handle_blocked_waiting_request(request)
+@@ -1287,6 +1305,11 @@
+                     skip_request(request_queue)
+                     continue
+ 
++                if self.vbl_hooks and not self.vbl_hooks.schedule(
++                    request, num_new_tokens, num_computed_tokens
++                ):
++                    skip_request(request_queue)
++                    continue
+                 request = request_queue.pop_request()
+                 self.deferred_waiting.discard(request)
+                 self.running.append(request)
+@@ -1514,6 +1537,24 @@
+ 
+         with record_function_or_nullcontext("schedule: update_after_schedule"):
+             self._update_after_schedule(scheduler_output)
++        if self.vbl_hooks:
++            scheduler_output.vbl_observe = bool(self.vbl_hooks.observing)
++            samples = self.vbl_hooks.sampling
++            if samples:
++                if scheduler_output.total_num_scheduled_tokens:
++                    raise RuntimeError("mixed VBL execution modes")
++                # Restore the persistent batch by ID, including paused rows.
++                # This is sampling metadata only, not an input position.
++                cached = scheduler_output.scheduled_cached_reqs
++                for rid in samples:
++                    req = self.requests[rid]
++                    if req.num_computed_tokens != req.num_tokens:
++                        raise RuntimeError("VBL sample at incomplete prefix")
++                    cached.req_ids.append(rid)
++                    cached.new_block_ids.append(None)
++                    cached.num_computed_tokens.append(req.num_computed_tokens)
++                    cached.num_output_tokens.append(req.num_output_tokens)
++                scheduler_output.vbl_samples = samples.copy()
+         return scheduler_output
+ 
+     def _build_kv_connector_meta(
+@@ -1548,6 +1589,8 @@
+         tokens out of order, and for connectors with a pending KV hand-off,
+         which the preemption's block free would leave without valid KV.
+         """
++        if self.vbl_hooks:
++            self.vbl_hooks.capacity_failure()
+         assert request.status == RequestStatus.RUNNING, (
+             "Only running requests can be preempted"
+         )
+@@ -2015,17 +2058,27 @@
+         # to avoid expensive operations inside the loop.
+         stopped_running_reqs: set[Request] = set()
+         stopped_preempted_reqs: set[Request] = set()
+-        for req_id, num_tokens_scheduled in num_scheduled_tokens.items():
+-            assert num_tokens_scheduled > 0
++        # A recovered sample has no forward work to retire. Keep the normal
++        # acceptance, stop checking and output pipeline for both kinds of work.
++        samples = scheduler_output.vbl_samples
++        work = ((rid, None) for rid in samples) if samples else num_scheduled_tokens.items()
++        for req_id, num_tokens_scheduled in work:
++            assert num_tokens_scheduled is None or num_tokens_scheduled > 0
+             request = self.requests.get(req_id)
+             output_is_stale = False
+             if request is not None:
+-                request.num_in_flight_tokens -= num_tokens_scheduled
++                if num_tokens_scheduled is not None:
++                    request.num_in_flight_tokens -= num_tokens_scheduled
++                elif request.num_in_flight_tokens or request.num_stale_output_tokens:
++                    raise RuntimeError("VBL sample overlaps pending forward")
+                 # Drain any stale share (see _preempt_request) in lockstep.
+                 if request.num_stale_output_tokens > 0:
+                     output_is_stale = True
+                     request.num_stale_output_tokens -= num_tokens_scheduled
+                     assert request.num_stale_output_tokens >= 0
++            if self.vbl_hooks and (req_id in failed_kv_load_req_ids
++                or request is None or request.is_finished() or output_is_stale):
++                self.vbl_hooks.discard(req_id, 'unaccepted engine output')
+             if failed_kv_load_req_ids and req_id in failed_kv_load_req_ids:
+                 # skip failed or rescheduled requests from KV load failure
+                 continue
+@@ -2137,6 +2190,15 @@
+                 request.resumable = False
+                 stopped = True
+ 
++            if self.vbl_hooks:
++                self.vbl_hooks.accept(request, new_token_ids, stopped)
++                if scheduler_output.vbl_observe:
++                    if new_token_ids or stopped or model_runner_output.vbl_boundaries is None:
++                        raise RuntimeError("invalid VBL observation response")
++                    receipt = model_runner_output.vbl_boundaries[req_id]
++                    if receipt.end - receipt.start != num_tokens_scheduled:
++                        raise RuntimeError("VBL observation input range mismatch")
++                    self.vbl_hooks.confirm(request, receipt.end, receipt.vector)
+             routed_experts = None
+             should_emit_output = bool(
+                 new_token_ids or pooler_output is not None or stopped
+@@ -2651,6 +2713,8 @@
+         self, request: Request, delay_free_blocks: bool = False
+     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+         assert request.is_finished()
++        if self.vbl_hooks:
++            self.vbl_hooks.finish(request)
+ 
+         if self.aux_output_connector is not None:
+             self.aux_output_connector.request_finished(request)
+--- a/vllm/v1/engine/__init__.py
++++ b/vllm/v1/engine/__init__.py
+@@ -159,6 +159,7 @@
+ 
+     session_id: str | None = None
+     kv_hints: KvHintsEnvelope | None = None
++    vbl_query_id: str | None = None
+ 
+     @property
+     def params(self) -> SamplingParams | PoolingParams:
+--- a/vllm/v1/engine/core.py
++++ b/vllm/v1/engine/core.py
+@@ -118,6 +118,7 @@
+         log_stats: bool,
+         executor_fail_callback: Callable | None = None,
+         include_finished_set: bool = False,
++        vbl_gate: Any | None = None,
+     ):
+         # plugins need to be loaded at the engine/scheduler level too
+         from vllm.plugins import load_general_plugins
+@@ -165,7 +166,7 @@
+             kv_cache_config, vllm_config
+         )
+ 
+-        self.scheduler: SchedulerInterface = Scheduler(
++        scheduler_kwargs: dict[str, Any] = dict(
+             vllm_config=vllm_config,
+             kv_cache_config=kv_cache_config,
+             structured_output_manager=self.structured_output_manager,
+@@ -174,6 +175,9 @@
+             block_size=scheduler_block_size,
+             hash_block_size=hash_block_size,
+         )
++        if vbl_gate is not None:
++            scheduler_kwargs["vbl_gate"] = vbl_gate
++        self.scheduler: SchedulerInterface = Scheduler(**scheduler_kwargs)
+         self._initialize_effective_attention_block_size()
+         self.use_spec_decode = vllm_config.speculative_config is not None
+         self.check_for_draft_tokens = (
+@@ -656,7 +660,9 @@
+         )
+         self._attach_iteration_details(engine_core_outputs, iteration_details)
+ 
+-        return engine_core_outputs, scheduler_output.total_num_scheduled_tokens > 0
++        return engine_core_outputs, (
++            scheduler_output.total_num_scheduled_tokens > 0 or bool(scheduler_output.vbl_samples)
++        )
+ 
+     def post_step(self, model_executed: bool) -> None:
+         # When using async scheduling we can't get draft token ids in advance,
+--- a/vllm/v1/engine/core_client.py
++++ b/vllm/v1/engine/core_client.py
+@@ -99,6 +99,7 @@
+         executor_class: type[Executor],
+         log_stats: bool,
+         renderer: BaseRenderer | None = None,
++        vbl_gate: Any | None = None,
+     ) -> "EngineCoreClient":
+         # renderer is passed through to the multiprocess clients, which start
+         # the frontend MM warmup (renderer.start_mm_warmup_in_background) once
+@@ -114,6 +115,9 @@
+                 "is not currently supported."
+             )
+ 
++        if vbl_gate is not None and multiprocess_mode:
++            raise ValueError("VBL requires an in-process EngineCore")
++
+         if multiprocess_mode and asyncio_mode:
+             return EngineCoreClient.make_async_mp_client(
+                 vllm_config,
+@@ -130,7 +134,12 @@
+                 renderer=renderer,
+             )
+ 
+-        return InprocClient(vllm_config, executor_class, log_stats)
++        return InprocClient(
++            vllm_config,
++            executor_class,
++            log_stats,
++            vbl_gate=vbl_gate,
++        )
+ 
+     @staticmethod
+     @instrument(span_name="Overall Loading")
+@@ -359,12 +368,14 @@
+         log_stats: bool,
+         *,
+         executor_fail_callback: Callable | None = None,
++        vbl_gate: Any | None = None,
+     ):
+         self.engine_core = EngineCore(
+             vllm_config,
+             executor_class,
+             log_stats,
+             executor_fail_callback=executor_fail_callback,
++            vbl_gate=vbl_gate,
+         )
+         # Release the executor's workers when the client is collected, as
+         # MPClient does; they hold GPU memory for the life of the process
+--- a/vllm/v1/engine/llm_engine.py
++++ b/vllm/v1/engine/llm_engine.py
+@@ -59,11 +59,15 @@
+         stat_loggers: list[StatLoggerFactory] | None = None,
+         mm_registry: MultiModalRegistry = MULTIMODAL_REGISTRY,
+         multiprocess_mode: bool = False,
++        vbl_gate: Any | None = None,
+     ) -> None:
+         configure_logging_if_needed(vllm_config.logging_config)
+         self.vllm_config = vllm_config
+         self.model_config = vllm_config.model_config
+         self.observability_config = vllm_config.observability_config
++        if vbl_gate is not None and multiprocess_mode:
++            raise ValueError("VBL requires an in-process EngineCore")
++        self.vbl_gate = vbl_gate
+ 
+         tracing_endpoint = self.observability_config.otlp_traces_endpoint
+         if tracing_endpoint is not None:
+@@ -115,6 +119,7 @@
+             executor_class=executor_class,
+             log_stats=self.log_stats,
+             renderer=renderer,
++            vbl_gate=vbl_gate,
+         )
+ 
+         self.logger_manager: StatLoggerManager | None = None
+@@ -154,6 +159,7 @@
+         usage_context: UsageContext = UsageContext.ENGINE_CONTEXT,
+         stat_loggers: list[StatLoggerFactory] | None = None,
+         disable_log_stats: bool = False,
++        vbl_gate: Any | None = None,
+     ) -> "LLMEngine":
+         return cls(
+             vllm_config=vllm_config,
+@@ -162,6 +168,7 @@
+             usage_context=usage_context,
+             stat_loggers=stat_loggers,
+             multiprocess_mode=envs.VLLM_ENABLE_V1_MULTIPROCESSING,
++            vbl_gate=vbl_gate,
+         )
+ 
+     @classmethod
+@@ -171,6 +178,7 @@
+         usage_context: UsageContext = UsageContext.ENGINE_CONTEXT,
+         stat_loggers: list[StatLoggerFactory] | None = None,
+         enable_multiprocessing: bool = False,
++        vbl_gate: Any | None = None,
+     ) -> "LLMEngine":
+         """Creates an LLM engine from the engine arguments."""
+         # Create the engine configs.
+@@ -189,6 +197,7 @@
+             usage_context=usage_context,
+             stat_loggers=stat_loggers,
+             multiprocess_mode=enable_multiprocessing,
++            vbl_gate=vbl_gate,
+         )
+ 
+     def get_num_unfinished_requests(self) -> int:
+@@ -233,6 +242,7 @@
+         session_id: str | None = None,
+         prompt_text: str | None = None,
+         kv_hints: KvHintsEnvelope | None = None,
++        vbl_query_id: str | None = None,
+     ) -> str:
+         # Validate the request_id type.
+         if not isinstance(request_id, str):
+@@ -272,6 +282,15 @@
+ 
+         self.input_processor.assign_request_id(request)
+ 
++        if vbl_query_id is not None:
++            if self.vbl_gate is None:
++                raise ValueError("vbl_query_id requires an injected VBL gate")
++            if not isinstance(request.params, SamplingParams):
++                raise ValueError("VBL supports only generative requests")
++            if request.resumable:
++                raise ValueError("VBL does not support streaming input")
++            request.vbl_query_id = vbl_query_id
++
+         req_id = request.request_id
+ 
+         # Use cloned params that may have been updated in process_inputs()
+@@ -279,6 +298,9 @@
+ 
+         n = params.n if isinstance(params, SamplingParams) else 1
+ 
++        if vbl_query_id is not None and n != 1:
++            raise ValueError("VBL requires SamplingParams.n == 1")
++
+         if n == 1:
+             # Make a new RequestState and queue.
+             self.output_processor.add_request(request, prompt_text, None, 0)
+--- a/vllm/v1/outputs.py
++++ b/vllm/v1/outputs.py
+@@ -255,6 +255,14 @@
+         )
+ 
+ 
++class VBLBoundary(NamedTuple):
++    """Local synchronous receipt for [start, end), with a copy only on the final chunk."""
++
++    start: int
++    end: int
++    vector: torch.Tensor | None
++
++
+ # ModelRunnerOutput is serialized and sent to the scheduler process.
+ # This is expensive for torch.Tensor so prefer to use list instead.
+ @dataclass
+@@ -304,6 +312,9 @@
+     # ``None`` when ``return_sampling_mask`` is off.
+     sampling_masks: SamplingMaskLists | None = None
+ 
++    # Only final prefix rows have a tensor. Intermediate chunks report their end.
++    vbl_boundaries: dict[str, VBLBoundary] | None = None
++
+     @staticmethod
+     def with_kv_conn_output_only(
+         kv_connector_output: KVConnectorOutput | None,
+--- a/vllm/v1/request.py
++++ b/vllm/v1/request.py
+@@ -80,6 +80,7 @@
+         reasoning_parser_kwargs: dict[str, Any] | None = None,
+         abort_immediately: bool = False,
+         kv_hints: KvHintsEnvelope | None = None,
++        vbl_query_id: str | None = None,
+     ) -> None:
+         self.request_id = request_id
+         self.client_index = client_index
+@@ -239,6 +240,7 @@
+         # If True, request should be aborted immediately after being added to
+         # the scheduler so the connector's request_finished hook runs.
+         self.abort_immediately = abort_immediately
++        self.vbl_query_id = vbl_query_id
+ 
+     @classmethod
+     def from_engine_core_request(
+@@ -267,6 +269,7 @@
+             reasoning_ended=request.reasoning_ended,
+             reasoning_parser_kwargs=request.reasoning_parser_kwargs,
+             abort_immediately=request.abort_immediately,
++            vbl_query_id=request.vbl_query_id,
+         )
+ 
+     def append_output_token_ids(
+--- a/vllm/v1/worker/gpu_model_runner.py
++++ b/vllm/v1/worker/gpu_model_runner.py
+@@ -163,6 +163,7 @@
+ )
+ from vllm.v1.kv_cache_spec_registry import KVCacheSpecRegistry
+ from vllm.v1.outputs import (
++    VBLBoundary,
+     EMPTY_MODEL_RUNNER_OUTPUT,
+     AsyncModelRunnerOutput,
+     DraftTokenIds,
+@@ -1236,6 +1237,8 @@
+         # them from the persistent batch but keep their cached states since
+         # they will be scheduled again sometime in the future.
+         scheduled_req_ids = scheduler_output.num_scheduled_tokens.keys()
++        if scheduler_output.vbl_samples:
++            scheduled_req_ids = scheduler_output.vbl_samples.keys()
+         cached_req_ids = self.input_batch.req_id_to_index.keys()
+         resumed_req_ids = scheduler_output.scheduled_cached_reqs.resumed_req_ids
+         # NOTE(zhuohan): cached_req_ids and resumed_req_ids are usually disjoint,
+@@ -1511,7 +1514,8 @@
+         # Condense the batched states if there are gaps left by removed requests
+         self.input_batch.condense()
+         # Allow attention backend to reorder the batch, potentially
+-        self._may_reorder_batch(scheduler_output)
++        if not scheduler_output.vbl_samples:
++            self._may_reorder_batch(scheduler_output)
+         # Refresh batch metadata with any pending updates.
+         self.input_batch.refresh_metadata()
+ 
+@@ -4187,6 +4191,25 @@
+             # Update persistent batch states.
+             deferred_state_corrections_fn = self._update_states(scheduler_output)
+ 
++            if scheduler_output.vbl_samples:
++                # Resume at LM head. No input, KV slot, forward or position increment.
++                samples = scheduler_output.vbl_samples
++                ids = self.input_batch.req_ids
++                if set(ids) != samples.keys() or deferred_state_corrections_fn:
++                    raise RuntimeError("invalid VBL recovery batch")
++                for i, rid in enumerate(ids):
++                    if self.input_batch.num_tokens_no_spec[i] != self.requests[rid].num_computed_tokens:
++                        raise RuntimeError("VBL worker prefix mismatch")
++                states = torch.stack([samples[rid] for rid in ids])
++                self.discard_request_mask.np[:len(ids)] = False
++                self.discard_request_mask.copy_to_gpu(len(ids))
++                logits = self.model.compute_logits(states)
++                self.execute_model_state = ExecuteModelState(
++                    scheduler_output, logits, None, None, states, states,
++                    None, None, None, None
++                )
++                return None  # Standard sample_tokens + synchronous bookkeeping.
++
+             if has_ec_transfer() and not get_ec_transfer().is_consumer:
+                 with self.maybe_get_ec_connector_output(
+                     scheduler_output,
+@@ -4459,6 +4482,23 @@
+                     )
+ 
+                 sample_hidden_states = hidden_states[logits_indices]
++                if scheduler_output.vbl_observe:
++                    # Even partial chunks must bypass logits, sampler and RNG.
++                    if deferred_state_corrections_fn:
++                        raise RuntimeError("async corrections during VBL observation")
++                    ids = list(self.input_batch.req_ids)
++                    boundaries = {}
++                    for i, rid in enumerate(ids):
++                        start = int(self.input_batch.num_computed_tokens_cpu[i])
++                        end = start + scheduler_output.num_scheduled_tokens[rid]
++                        row = None
++                        if end == self.requests[rid].num_tokens:
++                            row = sample_hidden_states[i].detach().clone()
++                        boundaries[rid] = VBLBoundary(start, end, row)
++                    return ModelRunnerOutput(
++                        req_ids=ids, req_id_to_index=dict(self.input_batch.req_id_to_index),
++                        vbl_boundaries=boundaries,
++                    )
+                 logits = self.model.compute_logits(sample_hidden_states)
+             else:
+                 # Rare case.

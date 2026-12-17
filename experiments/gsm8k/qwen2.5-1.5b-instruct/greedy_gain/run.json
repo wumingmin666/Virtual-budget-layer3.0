@@ -1,0 +1,15 @@
+{
+  "base": "../base.json",
+  "methods": [
+    {
+      "policy": "greedy_gain",
+      "predictor_version": "study-1"
+    },
+    {
+      "policy": "round_robin"
+    },
+    {
+      "policy": "fixed"
+    }
+  ]
+}

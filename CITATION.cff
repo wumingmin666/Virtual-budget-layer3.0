@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use VBL Runtime in your research, please cite the software version you used."
+type: software
+title: VBL Runtime
+repository-code: "https://github.com/wumingmin666/Virtual-budget-layer3.0"
+authors:
+  - name: VBL Runtime contributors
+version: "0.3.0.dev0"
+license: MIT
+abstract: >-
+  VBL Runtime supports shared output token budgets for language model inference,
+  per-request scheduling, hidden state observations and reproducible comparisons
+  of budget allocation policies.
+keywords:
+  - language models
+  - inference
+  - token budgets
+  - scheduling

@@ -1,0 +1,133 @@
+"""Explicit prompt rendering policy; VBL Core remains prompt-opaque."""
+
+from __future__ import annotations
+
+from typing import Any, Literal, cast
+
+from ..errors import CapabilityError, CapacityError
+from .context import resolve_context_window
+from .request import GenerationRequest
+
+SystemPromptPolicy = Literal["native_default", "explicit", "none", "preformatted"]
+SYSTEM_PROMPT_POLICIES = frozenset(
+    cast(tuple[str, ...], ("native_default", "explicit", "none", "preformatted"))
+)
+
+
+def validate_system_prompt_policy(
+    policy: str,
+    system_prompt: str | None,
+    *,
+    use_chat_template: bool,
+) -> SystemPromptPolicy:
+    if policy not in SYSTEM_PROMPT_POLICIES:
+        raise ValueError(f"unknown system prompt policy: {policy}")
+    if use_chat_template:
+        if policy == "preformatted":
+            raise ValueError("preformatted policy requires chat template rendering to be disabled")
+        if policy == "explicit" and not (system_prompt and system_prompt.strip()):
+            raise ValueError("explicit system prompt policy requires nonempty text")
+        if policy != "explicit" and system_prompt is not None:
+            raise ValueError("system prompt text is only valid with explicit policy")
+    elif policy != "preformatted" or system_prompt is not None:
+        raise ValueError("disabled chat template requires preformatted system prompt policy")
+    return cast(SystemPromptPolicy, policy)
+
+
+def chat_messages(
+    user_content: str,
+    *,
+    policy: str,
+    system_prompt: str | None = None,
+) -> list[dict[str, str]]:
+    validate_system_prompt_policy(policy, system_prompt, use_chat_template=True)
+    if not user_content:
+        raise ValueError("user prompt must not be empty")
+    messages = []
+    if policy == "explicit":
+        assert system_prompt is not None
+        messages.append({"role": "system", "content": system_prompt})
+    elif policy == "none":
+        # An explicit empty system message suppresses templates such as Qwen's
+        # otherwise implicit vendor-provided default system text.
+        messages.append({"role": "system", "content": ""})
+    messages.append({"role": "user", "content": user_content})
+    return messages
+
+
+def render_prompt(
+    tokenizer: Any,
+    user_content: str,
+    *,
+    use_chat_template: bool,
+    policy: str,
+    system_prompt: str | None = None,
+) -> str:
+    validate_system_prompt_policy(policy, system_prompt, use_chat_template=use_chat_template)
+    if not use_chat_template:
+        if not user_content:
+            raise ValueError("preformatted prompt must not be empty")
+        return user_content
+    if not getattr(tokenizer, "chat_template", None):
+        raise ValueError("model has no chat template; configure a preformatted prompt")
+    return str(
+        tokenizer.apply_chat_template(
+            chat_messages(user_content, policy=policy, system_prompt=system_prompt),
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+    )
+
+
+class ModelAdapter:
+    """Shared tokenization, rendering and admission for local causal language models."""
+
+    def __init__(self, model: str, max_model_len: int | None = None):
+        from transformers import AutoConfig, AutoTokenizer, GenerationConfig
+
+        self.model = model
+        self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True)
+        self.config = AutoConfig.from_pretrained(model, local_files_only=True)
+        self.context_window = resolve_context_window(self.config, self.tokenizer, max_model_len)
+        try:
+            generation = GenerationConfig.from_pretrained(model, local_files_only=True)
+        except OSError:
+            generation = GenerationConfig.from_model_config(self.config)
+        eos = generation.eos_token_id
+        if eos is None:
+            eos = self.tokenizer.eos_token_id
+        self.eos_ids = frozenset(eos if isinstance(eos, list) else (() if eos is None else (eos,)))
+
+    def render(
+        self, user_content: str, *, policy: str = "native_default", system_prompt: str | None = None
+    ) -> str:
+        return render_prompt(
+            self.tokenizer,
+            user_content,
+            use_chat_template=policy != "preformatted",
+            policy=policy,
+            system_prompt=system_prompt,
+        )
+
+    def decode(self, token_ids: tuple[int, ...]) -> str:
+        return str(self.tokenizer.decode(list(token_ids), skip_special_tokens=True))
+
+    def prepare(
+        self, request: GenerationRequest, hard_cap: int, supported: tuple[str, ...]
+    ) -> list[int]:
+        if request.output_constraint and request.output_constraint.kind not in supported:
+            raise CapabilityError(
+                f"unsupported structured output: {request.output_constraint.kind}"
+            )
+        ids = (
+            list(request.prompt_token_ids)
+            if request.prompt_token_ids is not None
+            else list(self.tokenizer.encode(request.prompt, add_special_tokens=False))
+        )
+        if any(token >= self.config.vocab_size for token in ids):
+            raise ValueError("input token outside model vocabulary")
+        try:
+            self.context_window.require_capacity(len(ids), hard_cap)
+        except ValueError as exc:
+            raise CapacityError(str(exc)) from exc
+        return ids

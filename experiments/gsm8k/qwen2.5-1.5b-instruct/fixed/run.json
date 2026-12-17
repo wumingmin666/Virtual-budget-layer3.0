@@ -1,0 +1,8 @@
+{
+  "base": "../base.json",
+  "methods": [
+    {
+      "policy": "fixed"
+    }
+  ]
+}

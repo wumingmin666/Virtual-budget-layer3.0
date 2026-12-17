@@ -1,0 +1,25 @@
+include uv.lock
+recursive-include configs *.json
+recursive-include docs *.md
+prune docs/developer-site/.openai
+include docs/developer-site/record_demo.py
+include docs/developer-site/export_guide.py
+include docs/developer-site/trace_example.py
+recursive-include docs/developer-site/dist *.html *.css *.js *.svg *.woff2 *.txt
+recursive-include examples *.py *.jsonl
+recursive-include adapters *.py *.lock *.patch
+recursive-include scripts *.py
+recursive-include tests *.py
+exclude configs/paths.local.json
+recursive-include experiments *.json
+recursive-include tools *.py
+prune data
+prune models
+prune artifacts
+prune results
+prune logs
+prune .cache
+include LICENSE THIRD_PARTY_NOTICES.md adapters/vllm/LICENSE-APACHE-2.0
+include docs/developer-site/sync_examples.py
+include adapters/vllm/install.sh
+include CONTRIBUTING.md CITATION.cff

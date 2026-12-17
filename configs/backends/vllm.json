@@ -1,0 +1,5 @@
+{
+  "max_model_len": 2048,
+  "resident_capacity": 32,
+  "gpu_memory_utilization": 0.3
+}

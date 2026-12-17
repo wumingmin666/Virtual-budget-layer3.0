@@ -1,0 +1,76 @@
+/* Shared diagram canvas and navigation */
+.arch-figure,#chart-dialog{
+  --flow:#e85714;--control:#526699;--ref:#008372;--gray:var(--muted);
+  --plot:#fbfcfd;--outline:#cfd6de;--shade:#2137530b;--on-tone:white;
+}
+[data-theme=dark] :is(.arch-figure,#chart-dialog){
+  --flow:#ff8a51;--control:#9fb9f2;--ref:#59d0bc;--plot:#191d23;
+  --outline:#444f61;--shade:#0003;--on-tone:#14181e;
+}
+.arch-figure{container-type:inline-size;overflow:hidden;scroll-margin-top:24px;background:var(--paper);
+  margin:20px 0 22px;border-radius:14px;border:1px solid var(--line);box-shadow:var(--shadow)}
+.arch-figure .chart-canvas{border-block:1px solid var(--line);background:var(--plot)}
+.chart-filter,.chart-filter button,.chart-tools,.chart-zoom-head,.chart-step{display:flex;align-items:center}
+.chart-filter,.chart-zoom-head{padding:10px 16px;gap:8px;flex-wrap:wrap}
+.chart-tools{margin-left:auto}
+.chart-filter b,.chart-zoom-head b{font-size:.98rem;font-weight:600}
+.chart-filter>button,.chart-step button{border-radius:7px;font-size:.9rem;line-height:1.6;font-weight:520;padding:6px 12px;gap:8px;color:var(--body);min-height:36px}
+.chart-filter>button:hover,.chart-step button:not(:disabled):hover{background:var(--wash);color:var(--orange)}
+.chart-filter button[aria-pressed=true],.chart-step button[aria-pressed=true]{background:var(--soft);color:var(--ink);box-shadow:0 0 0 1px var(--line) inset}
+.chart-filter button i{width:22px;border-top:2px solid var(--flow)}
+.chart-filter [data-route=control] i{border-top:2px dashed var(--control)}
+.chart-filter [data-route=ref] i{border-top:3px dotted var(--ref)}
+.chart-filter .plain{justify-content:center;color:var(--body)}
+.chart-tools .icon{width:18px;height:18px}
+.arch-figure figcaption,#chart-dialog p{margin:0;font-size:.94rem;line-height:1.78;padding:14px 19px;color:var(--body)}
+.chart-art{display:block;width:100%;font-family:Inter,Arial,"PingFang SC","Microsoft YaHei",VBL-SC,sans-serif}
+.chart-art .wire{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.chart-art .control{stroke-dasharray:6 5}
+.chart-art .reference{stroke-width:2.4;stroke-dasharray:1 5}
+.chart-art .faint{opacity:.27}
+.chart-art .line-label{stroke:var(--plot);stroke-width:7;paint-order:stroke fill;stroke-linejoin:round}
+.chart-canvas .chart-art a.chart-node,.chart-zoom-canvas a.chart-node{text-decoration:none;cursor:pointer}
+.chart-node:is(:hover,:focus-visible)>rect:nth-of-type(2){stroke:var(--accent);stroke-width:2.3}
+.chart-node:is(:hover,:focus-visible) {transform:translateY(-2px)}
+.chart-node{transition:transform .16s}
+.chart-art .faint:has(.chart-node:is(:hover,:focus-visible)){opacity:1}
+@media(prefers-reduced-motion:no-preference){
+  .chart-art .tracing .wire{animation:draw-wire 1.9s linear 2}
+  .chart-art .tracing .wire:not(.control,.reference){stroke-dasharray:10 3}
+  @keyframes draw-wire{to{stroke-dashoffset:-52}}
+}
+.chart-step{gap:8px;padding:14px 17px 0}
+.chart-step button{border:1px solid var(--stroke)}
+.chart-step output{margin-left:auto;font-size:.91rem;color:var(--muted)}
+#chart-dialog{width:min(1120px,96vw);max-height:94dvh}
+#chart-dialog .chart-zoom-head{position:sticky;top:0;background:var(--paper);z-index:1;justify-content:space-between}
+.chart-zoom-canvas{overflow:auto;overscroll-behavior:contain;border-block:1px solid var(--line);background:var(--plot)}
+.chart-zoom-canvas .chart-art{min-width:790px;max-height:72dvh}
+.token-compare .arch-figure,.schema-switch .arch-figure,.ledger .arch-figure{margin:19px 0 10px;box-shadow:none}
+.chart-list{display:flex;align-items:baseline;gap:8px 21px;flex-wrap:wrap;font-size:.93rem}
+.chart-list b{font-weight:600}
+@media(max-width:640px){
+  .chart-list{gap:8px 16px}
+  .chart-list b{width:100%}
+}
+.ledger .arch-figure figcaption{display:none}
+.ledger .chart-canvas{border-bottom:none}
+@container(max-width:615px){
+  .chart-filter{padding:8px;gap:4px}
+  .chart-filter>button,.chart-step button{font-size:.86rem;padding:6px 8px;gap:4px}
+  .chart-filter button i{width:14px}
+  .chart-step{padding:12px 10px 0;gap:5px;flex-wrap:wrap}
+  .chart-step output{font-size:.84rem}
+  .arch-figure figcaption{font-size:.91rem;padding:12px 14px}
+  .chart-filter b{font-size:.905rem;max-width:calc(100% - 40px)}
+}
+@container(max-width:599px){
+  .chart-canvas .chart-art{max-width:388px;margin:auto}
+}
+@container(max-width:455px){
+  .chart-filter:has(>button){display:grid;grid-template-columns:1fr 1fr 36px;gap:3px}
+  .chart-filter button{justify-content:center}
+  .chart-filter:has(>button) .chart-tools{grid-row:1/3;grid-column:3}
+  .chart-filter [data-branch=both]{grid-column:1/3}
+  .chart-filter [data-branch]{font-size:.83rem;padding-inline:3px;line-height:1.45}
+}

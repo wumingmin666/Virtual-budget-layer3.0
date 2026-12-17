@@ -1,0 +1,6 @@
+{
+  "contract": "numeric_boxed@1",
+  "template": "Solve the following math problem step by step. End your response with one complete boxed numerical answer. Do not put units inside the box.\n\nProblem:\n{question}",
+  "policy": "native_default",
+  "instruction": "\n\nReturn the final numerical value only, with no words, units, or formatting.\nAnswer: "
+}

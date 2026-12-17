@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "setting_id": "gsm8k-qwen25-policies-v3",
+  "dataset": "gsm8k",
+  "model": "qwen2.5-1.5b-instruct",
+  "backend": "vllm",
+  "task": "numeric",
+  "evaluation": "numeric",
+  "workflow": "reasoning",
+  "batch_size": 32,
+  "reasoning_budgets_per_query": [
+    128,
+    192
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "record_level": "basic"
+}
