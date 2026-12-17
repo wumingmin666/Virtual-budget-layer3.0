@@ -2,7 +2,7 @@
 
 VBL Runtime 是一个进程内的 LLM 输出 Token 预算控制框架。它让一批请求共享预算，支持逐步授权、暂停、续额和提前结束后的额度回收。研究者可以替换分配算法，同时保持推理、补答和评分条件一致。
 
-[MIT](LICENSE) · Python 3.10+ · [开发第一个策略](docs/guides/first-policy.md) · [八种内置方法](docs/policies/README.md) · [完整文档](docs/README.md)
+[MIT](LICENSE) · Python 3.10+ · [在线开发者指南](https://wumingmin666.github.io/Virtual-budget-layer3.0/) · [开发第一个策略](docs/guides/first-policy.md) · [八种内置方法](docs/policies/README.md) · [完整文档](docs/README.md)
 
 ## 五分钟体验
 
@@ -34,7 +34,7 @@ PYTHONPATH=src python3 scripts/run.py \
 
 ## 交互式教程
 
-用浏览器打开本地 `docs/developer-site/dist/index.html`，跟踪一道题的预算、模型状态与最终评分。也可以[导出单文件 HTML 和离线站点](docs/developer-site/README.md)。
+打开[在线开发者指南](https://wumingmin666.github.io/Virtual-budget-layer3.0/)，跟踪一道题的预算、模型状态与最终评分。离线使用时，可用浏览器打开本地 `docs/developer-site/dist/index.html`，也可以[导出单文件 HTML 和离线站点](docs/developer-site/README.md)。
 
 ## 当前能力
 
