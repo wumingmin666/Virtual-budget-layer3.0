@@ -9,14 +9,16 @@ from tempfile import TemporaryDirectory
 import pytest
 
 
-def _generate(model, path):
+def _generate(model, path, gpu_memory_utilization="0.3"):
     import torch
 
     from vbl import GenerationRequest, Grant, PoolSpec, QuerySpec, VBLRuntime
     from vbl.backends.vllm import VLLMBackend
     from vbl.models import FeatureRequest
 
-    backend = VLLMBackend(model, max_model_len=2048, gpu_memory_utilization=0.3)
+    backend = VLLMBackend(
+        model, max_model_len=2048, gpu_memory_utilization=float(gpu_memory_utilization)
+    )
     prompts = ("Explain 12 + 31 step by step.", "List the colors of a rainbow. Begin with red")
     inputs = {
         str(i): backend.model_adapter.tokenizer.encode(text, add_special_tokens=False)
@@ -88,19 +90,19 @@ def test_exact_prefix_alignment(request, tmp_path):
         or os.getenv("VLLM_USE_V2_MODEL_RUNNER") != "0"
     ):
         pytest.skip("requires explicit vLLM V1 runner")
+    gpu_mem = str(request.config.getoption("--gpu-memory-utilization"))
     with TemporaryDirectory(dir=tmp_path) as folder:
         for task in ("generate", "reference"):
-            subprocess.run(
-                [
-                    sys.executable,
-                    __file__,
-                    task,
-                    request.config.getoption("--model"),
-                    str(Path(folder) / "rows.pt"),
-                ],
-                check=True,
-                timeout=300,
-            )
+            cmd = [
+                sys.executable,
+                __file__,
+                task,
+                request.config.getoption("--model"),
+                str(Path(folder) / "rows.pt"),
+            ]
+            if task == "generate":
+                cmd.append(gpu_mem)
+            subprocess.run(cmd, check=True, timeout=300)
 
 
 if __name__ == "__main__":
