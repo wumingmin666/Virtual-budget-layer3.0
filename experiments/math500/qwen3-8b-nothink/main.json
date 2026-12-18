@@ -9,6 +9,42 @@
       "options": {
         "quantum": 32
       }
+    },
+    {
+      "policy": "greedy_finish",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 32
+      }
+    },
+    {
+      "policy": "knapsack_finish",
+      "predictor_version": "final-1"
+    },
+    {
+      "policy": "greedy_gain",
+      "predictor_version": "final-1"
+    },
+    {
+      "policy": "live_finish",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 32
+      }
+    },
+    {
+      "policy": "live_correct",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 32
+      }
+    },
+    {
+      "policy": "live_gain",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 32
+      }
     }
   ]
 }

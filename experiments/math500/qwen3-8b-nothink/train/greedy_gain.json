@@ -1,0 +1,7 @@
+{
+  "base": "../base.json",
+  "policy": "greedy_gain",
+  "trajectory_version": "final-v1",
+  "version": "final-1",
+  "training": "greedy_gain/qwen3-8b-nothink-math500"
+}

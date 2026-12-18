@@ -1,0 +1,27 @@
+{
+  "method_id": "live_gain",
+  "model": "qwen3-8b",
+  "data": {
+    "draws_per_question": 20,
+    "hard_cap": 4096
+  },
+  "interval": 64,
+  "feature": "post_norm_last_valid_bf16_v1",
+  "network": {
+    "hidden_dim": 128,
+    "dropout": 0.1
+  },
+  "training": {
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "learning_rate": 0.0003,
+    "weight_decay": 0.01,
+    "batch_size": 1024,
+    "patience": 3,
+    "epochs": 20,
+    "gain_weight": 1.0
+  }
+}

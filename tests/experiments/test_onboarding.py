@@ -159,19 +159,22 @@ def test_chat_template_kwargs_config_and_protocol():
 
 
 @pytest.mark.parametrize(
-    "name,thinking,context,cap,quantum",
+    "name,thinking,context,raw,pred,cap,interval",
     [
-        ("qwen3-8b", True, 8192, 4096, 64),
-        ("qwen3-8b-nothink", False, 4096, 2048, 32),
+        ("qwen3-8b", True, 8192, 6144, 4096, 4096, 64),
+        ("qwen3-8b-nothink", False, 4096, 2048, 2048, 1536, 32),
     ],
 )
-def test_math500_qwen3_baseline_profiles(name, thinking, context, cap, quantum):
-    path = ROOT / "experiments/math500" / name / "main.json"
+def test_math500_qwen3_profiles(name, thinking, context, raw, pred, cap, interval):
+    from vbl_experiments.config import component_config
+    from vbl_policies.registry import LEARNED, METHODS
+
+    x = ROOT / "experiments/math500" / name
     with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
-        resolve(path)
-    cfg = resolve(path, budgets=[256])
-    assert tuple(m["policy"] for m in cfg["methods"]) == ("fixed", "round_robin")
-    assert cfg["methods"][1]["options"] == {"quantum": quantum}
+        resolve(x / "main.json")
+    cfg = resolve(x / "main.json", budgets=[256])
+    assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
+    assert cfg["methods"][1]["options"] == {"quantum": interval}
     assert cfg["model"]["backend"] == "vllm"
     assert cfg["model"]["backend_profile"] == "vllm-8b"
     assert cfg["model"]["gpu_memory_utilization"] == 0.75
@@ -183,3 +186,10 @@ def test_math500_qwen3_baseline_profiles(name, thinking, context, cap, quantum):
     assert cfg["workflow"]["answer_budget"] == {"mode": "guaranteed", "max_tokens": 64}
     assert cfg["task"]["contract"] == "math_boxed@1"
     assert cfg["evaluation"]["method"] == "math_equivalence"
+    source = resolve(x / "collect.json", split="collection")
+    assert source["collection"]["hard_cap"] == raw
+    for method in LEARNED:
+        t = resolve(x / "train" / f"{method}.json", split="training")
+        spec = component_config("predictors/" + method, name + "-math500")
+        assert t["trajectory_version"] == source["version"]
+        assert (spec["model"], spec["interval"], spec["data"]["hard_cap"]) == (name, interval, pred)

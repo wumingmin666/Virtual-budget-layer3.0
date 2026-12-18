@@ -18,6 +18,6 @@
     "max_model_len": 4096
   },
   "workflow_overrides": {
-    "reasoning_hard_cap": 2048
+    "reasoning_hard_cap": 1536
   }
 }
