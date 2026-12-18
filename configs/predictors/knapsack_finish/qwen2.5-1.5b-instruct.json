@@ -1,12 +1,11 @@
 {
-  "model": "qwen2.5-1.5b-instruct",
   "method_id": "knapsack_finish",
-  "seed": 1301,
+  "model": "qwen2.5-1.5b-instruct",
+  "data": {
+    "draws_per_question": 20,
+    "hard_cap": 256
+  },
   "interval": 16,
-  "samples_per_question": 20,
-  "hard_cap": 256,
-  "train_count": 6000,
-  "validation_count": 700,
   "feature": "post_norm_last_valid_bf16_v1",
   "network": {
     "hidden_dim": 128,

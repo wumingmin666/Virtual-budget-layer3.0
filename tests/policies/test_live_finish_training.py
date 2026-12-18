@@ -28,7 +28,7 @@ def test_protocol_excludes_budget_and_rejects_runner(monkeypatch):
 
 def test_boundary_order_and_right_censoring():
     pytest.importorskip("torch")
-    from vbl_policies.live_finish.training.features import boundaries, examples
+    from vbl_policies.common.prefix_states import boundaries, examples
 
     class Backbone:
         device = "cpu"
@@ -56,8 +56,8 @@ def test_boundary_order_and_right_censoring():
 
 def test_masked_likelihood_and_calibration():
     torch = pytest.importorskip("torch")
+    from vbl_policies.common.prefix_states import Prefixes
     from vbl_policies.live_finish.predictor.model import cdf
-    from vbl_policies.live_finish.training.features import Prefixes
     from vbl_policies.live_finish.training.trainer import evaluate, nll
 
     assert cdf(torch.logit(torch.tensor([0.2, 0.5]))).tolist() == pytest.approx([0.2, 0.6])
@@ -79,7 +79,7 @@ def test_masked_likelihood_and_calibration():
 def test_train_and_deploy_without_backbone(tmp_path):
     torch = pytest.importorskip("torch")
     pytest.importorskip("safetensors")
-    from vbl_policies.live_finish.training.features import Prefixes
+    from vbl_policies.common.prefix_states import Prefixes
     from vbl_policies.live_finish.training.trainer import train
 
     features = torch.ones(3, 4, dtype=torch.bfloat16)

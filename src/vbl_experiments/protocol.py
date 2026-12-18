@@ -1,18 +1,42 @@
 """Dataset and publication checks independent of any one prediction head."""
 
 from .manifest import digest, fingerprint, read
+from .resources import component
+from .trajectories import SCHEMA
 
 EDITION = "vbl-study-1"
 
 
-def validate_partition(index, partition):
+def partition(index):
     ids = index["validation"]["ids"]
     cut = max(1, len(ids) * 4 // 7)
-    if len(ids) < 2 or partition != {"selection": ids[:cut], "replay": ids[cut:]}:
+    if len(ids) < 2:
+        raise ValueError("need separate selection and replay questions")
+    return dict(selection=ids[:cut], replay=ids[cut:])
+
+
+def validate_partition(index, split):
+    if split != partition(index):
         raise ValueError("selection/replay partition mismatch")
 
 
+def require_source(meta):
+    sha = meta.get("source_sha256")
+    if (
+        meta.get("source_schema") != SCHEMA
+        or not isinstance(sha, str)
+        or len(sha) != 64
+        or any(c not in "0123456789abcdef" for c in sha)
+    ):
+        raise ValueError(
+            "need a predictor trained from shared trajectories; "
+            "collect with the experiment collect.json and retrain to a new version"
+        )
+    return component(meta.get("source_version"))
+
+
 def validate_predictor(cfg, meta, checkpoint, version):
+    require_source(meta)
     if (
         meta.get("edition") != EDITION
         or meta.get("predictor_version") != version

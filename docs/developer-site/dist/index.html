@@ -21,6 +21,7 @@
   <script defer src="./integration.js"></script>
   <script defer src="./experiment.js"></script>
   <script defer src="./examples.js"></script>
+  <script defer src="./sampling.js"></script>
   <script defer src="./project.js"></script>
   <script defer src="./app.js"></script>
 </head>
@@ -51,7 +52,7 @@
           <div class="eyebrow"><span></span>DEVELOPER GUIDE</div>
           <h1>VBL Runtime<span class="cursor" aria-hidden="true"></span></h1>
           <p class="subhead">LLM 输出 Token 预算与执行控制</p>
-          <p class="summary">从两道样例题开始，接入自己的数据、模型与策略，再用统一的实验配置比较预算分配效果。</p>
+          <p class="summary">从两道样例题开始，接入自己的数据、模型与策略，用<a class="project-link" href="#arch-sampling">共享轨迹</a>训练预测器，再比较预算分配效果。</p>
           <div class="ctas">
             <a href="#integration" class="button primary"><i data-icon="terminal"></i>快速开始</a>
             <a href="#demo" data-action="watch" class="button"><i data-icon="playCircle"></i>调度演示</a>
@@ -78,6 +79,7 @@
             <a href="#arch-workflow"><i data-icon="workflow"></i>工作流与补答</a>
             <a href="#arch-evaluation"><i data-icon="branch"></i>归档与评估</a>
             <a href="#arch-first-policy"><i data-icon="terminal"></i>首个策略与公平对比</a>
+            <a href="#arch-sampling"><i data-icon="branch"></i>采样与共享轨迹</a>
             <a href="#arch-experiments"><i data-icon="terminal"></i>配置与实验</a>
             <div class="toc-group">运行时与调度</div>
             <a href="#arch-execution"><i data-icon="layers"></i>运行时架构</a>
@@ -105,6 +107,7 @@
                 <a href="#arch-project">项目目录</a>
                 <a href="#arch-first-policy">首个策略</a>
                 <a href="#arch-hidden-state">单模型观测</a>
+                <a href="#arch-sampling-map">共享轨迹</a>
                 <a href="#arch-experiment-methods">实验矩阵</a>
                 <a href="#arch-schema-map">数据分流</a>
                 <a href="#arch-model-map">模型适配</a>
@@ -170,7 +173,7 @@
                 <a href="#arch-experiments"><span>实验方案</span><code>experiments/</code><small>组合组件，指定方法、预算、种子和记录粒度</small></a>
                 <a href="#arch-dependencies"><span>功能实现</span><code>src/</code><small>七个 Python 包，实验层负责组装，运行时只依赖通用协议</small></a>
                 <a href="#arch-experiment-methods"><span>执行入口</span><code>scripts/</code><small>collect、train、run、evaluate 分别负责采集、训练、执行和重评</small></a>
-                <a href="#arch-predictor"><span>训练产物</span><code>artifacts/</code><small>轨迹、特征与预测器按数据集、模型、方法和版本独立存放</small></a>
+                <a href="#arch-sampling"><span>训练产物</span><code>artifacts/</code><small>原始轨迹按数据集、模型和版本共享，特征、标签与预测器按方法隔离</small></a>
                 <a href="#arch-cell"><span>运行记录</span><code>results/</code><small>按运行保存清单和结果，区分正式实验、冒烟测试、验收与基准测试</small></a>
                 <a href="#arch-cell"><span>事后分析</span><code>tools/</code><small>读取结果做统计、绘图与方法诊断，正式执行不导入这些工具</small></a>
               </div>
@@ -399,10 +402,67 @@ PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
               </tbody></table>
               <h4 id="arch-fairness">哪些结果能放在同一张对比表？</h4>
               <p>固定题序、批大小、模型指纹、模板、后端补丁、停止条件和评分分母。推理温度 0.7，top-p 0.95，种子 0、1、2。只改变事先声明的分配规则和观测方式。依赖未来信息的结果单列。</p>
+              <p>学习型方法应核对<a href="#arch-sampling">共享原始轨迹</a>的来源摘要和题集身份。分别披露每题实际使用条数、截断上限、补答和特征提取成本。</p>
               <p>同一预算只约束上限。每个种子分别报告正确数与可评分数、推理实耗、未用、零推理题数、自然结束和补答成本。总耗时已包含观测、预测与求解时，不再重复相加。逐项核对 manifest.json 和每个单元的 completed.json。</p>
               <div class="command"><code>PYTHONPATH=src .venv/bin/python -m pytest -q tests/experiments/test_policy_contract.py</code><button class="plain" data-action="snippet" aria-label="复制契约测试"><i data-icon="copy"></i></button></div>
               <p>契约测试覆盖注册、文档、矩阵和直接导入等约束。还需人工检查读盘、调参和公共配置的变动。下一步可<a href="#arch-experiment-methods">预览八方法实验</a>。</p>
               <p class="path">docs/guides/first-policy.md · docs/guides/algorithm-development.md<br>src/vbl_policies/common/scheduling.py · tests/experiments/test_policy_contract.py</p>
+            </article>
+            <article class="arch-topic" data-topic="arch-sampling" id="arch-sampling" hidden>
+              <h3>采集一次，六种方法怎样使用同一批轨迹？</h3>
+              <p>以 GSM8K 和 Qwen2.5-1.5B-Instruct 为例。同一道题先用基础模型生成 20 次，再让不同方法读取同一批 Token。这样比较策略时，每个方法都能从相同的推理过程出发。Fixed 和 RoundRobin 无需训练。</p>
+              <h4 id="arch-sampling-map">共享轨迹架构图</h4>
+              <p>选择一种方法，查看它从原始库读取什么、怎样生成训练标签，以及是否要额外调用模型补答。</p>
+              <div class="project-map raw-map">
+                <div class="raw-source">
+                  <b id="raw-version"></b>
+                  <span id="raw-size"></span>
+                  <small id="raw-settings"></small>
+                </div>
+                <div id="raw-methods" role="group" aria-label="选择训练方法"></div>
+                <div id="raw-private" aria-live="polite"></div>
+              </div>
+              <p id="raw-cost"></p>
+              <p>原始库以 <code>split + sample_id</code> 定位一道题。每行保存渲染后的 Prompt IDs 和一组 draws，每条包含编号、种子、输出 Token IDs、长度、EOS 与结束原因。回放以 IDs 为准。参考答案留在数据集，评分时再按题关联。原始库不存补答、分数、隐藏状态或训练标签。</p>
+              <h4 id="arch-sampling-config">哪个配置决定采样结果？</h4>
+              <table class="arch-table"><thead><tr><th>作用范围</th><th>从哪里改</th></tr></thead><tbody>
+                <tr><th>基础生成</th><td><code>configs/sampling/reasoning.json</code> 定义温度、top-p 和 EOS 行为。采集与正式推理共用。<code>configs/workflows/reasoning.json</code> 单独配置补答，当前为约束贪心解码，最多 16 个 Token。原始采集不做补答。</td></tr>
+                <tr><th>原始库容量</th><td>实验目录的 <code>collect.json</code> 统一设置分区、每题条数、上限和根种子。每条种子由根种子、数据集 ID 与版本、分区、题目 ID、draw_id 派生。增加总条数不会改变已有编号的种子。</td></tr>
+                <tr><th>方法读取范围</th><td><code>configs/predictors/&lt;方法&gt;/&lt;模型&gt;.json</code> 的 data.draws_per_question 和 data.hard_cap 控制取前几条、每条读多长。超过原始库容量会报错。正式实验的单题上限也要落在预测器覆盖范围内。</td></tr>
+                <tr><th>正式对照</th><td><code>base.json</code> 的预算 128、192 和测试种子 0、1、2 供<a href="#arch-experiment-methods">实验矩阵</a>使用。不同引擎即使种子相同，也可能产生不同 Token。比较来源时核对实际记录摘要。</td></tr>
+              </tbody></table>
+              <h4 id="arch-projection">截断之后，还能看见 EOS 吗？</h4>
+              <p>拖动滑块模拟只读筛选。下图用四条假设轨迹说明长度边界，橙色是方法实际可见的 Token，灰色是被裁掉的部分。右侧只显示方法能读到的结果。</p>
+              <div class="project-map plan-body raw-lab">
+                <label for="raw-draws">每题读取条数 <output id="raw-n" for="raw-draws"></output></label>
+                <input type="range" min="1" value="8" id="raw-draws">
+                <label for="raw-cap">每条长度上限 <output id="raw-h" for="raw-cap"></output></label>
+                <input type="range" min="1" value="128" id="raw-cap">
+                <div id="raw-bars"></div>
+                <p id="raw-visible" aria-live="polite"></p>
+              </div>
+              <p>读取器按 draw_id 从 0 开始取前 N 条。只有原记录含 EOS 且长度不超过上限时，EOS 才可见。恰好第 128 个 Token 结束的记录在上限 128 时保留 EOS，调到 127 时变成截尾。截尾表示自然结束时间未知，越界文本也会移除。</p>
+              <h4 id="arch-collect">从预检到试训，怎样跑通一次？</h4>
+              <p>从项目根目录在同一终端依次执行。准备本地数据、模型和补丁版 vLLM。第一步只核验资源，第二步才用 GPU 采集。12 道训练题和 7 道验证题共生成 380 条，验证题中 4 道选模、3 道独立回放。</p>
+              <div class="command"><code id="raw-check"></code><button class="plain" data-action="snippet" aria-label="复制采集预检"><i data-icon="copy"></i></button></div>
+              <p>核对预检输出后采集 <code>raw-trial</code>。后面的只读示例不加载模型，参数随上方滑块改变，统计的是试采库。调整滑块后只需重跑示例 14。</p>
+              <div class="command"><code id="raw-collect"></code><button class="plain" data-action="snippet" aria-label="复制采集与读取命令"><i data-icon="copy"></i></button></div>
+              <p>下面命令随<a href="#arch-sampling-map">架构图中选择的方法</a>更新。先用 <code>--prepare-only</code> 准备特征和标签，再发布试训权重 <code>trial1</code>。这两步使用方法配置中的读取范围，滑块只控制示例 14。</p>
+              <div class="command"><code id="raw-train"></code><button class="plain" data-action="snippet" aria-label="复制方法训练命令"><i data-icon="copy"></i></button></div>
+              <p>改选其他方法时只运行最后一段。正常训练会自动准备缺失的材料，默认不会采集。显式使用 <code>--auto-collect</code> 时，采集配置版本必须匹配来源，试采还须指定 <code>--smoke</code>。试训权重不能用于正式测试。</p>
+              <h4 id="arch-raw-api">自己的方法怎么接入共享库？</h4>
+              <p>在方法训练包中用 <code>preparation_spec</code> 声明需求。<code>prepare</code> 接收已校验、已裁剪的只读视图，按需调用模型与评分服务。<code>fit_prepared</code> 读取本方法的准备结果，完成训练和选模。可参考 <code>src/vbl_policies/greedy_finish/training/prepare.py</code>。</p>
+              <p>在 artifacts 下，trajectories 按数据集、模型和原始版本共享。features 和 derived 在模型后再按方法、原始版本和缓存 ID 隔离。predictors 按方法与权重版本发布。方法之间可以复用函数，各自校验和保存数据产物。</p>
+              <h4 id="arch-raw-reuse">哪些改动需要重新采集？</h4>
+              <table class="arch-table"><thead><tr><th>改动</th><th>复用与重算</th></tr></thead><tbody>
+                <tr><th>学习率或训练种子</th><td>复用原始记录及匹配的本方法缓存。训练时换一个权重版本。修改评分规则可以复用原补答，按新规则重算评分。</td></tr>
+                <tr><th>每题从 20 扩到 30 条</th><td>新建 raw-v2，指定 collection.parent_version 为 raw-v1，samples_per_question 填目标总量 30。其余条件一致时仅追加编号 20 至 29，共 67,000 条。子版本读取依赖父清单，归档时两者都保留。</td></tr>
+                <tr><th>提高生成上限或更换协议</th><td>提高原始上限、替换模型、改变渲染输入、采样分布、EOS 定义或根种子时，新建独立版本。只有长度和标签的旧记录无法还原完整轨迹。</td></tr>
+                <tr><th>中断与恢复</th><td>沿用原参数、输出根和版本重试。校验通过的分片会跳过，损坏分片会报错。发布完成的同名版本禁止覆盖。</td></tr>
+              </tbody></table>
+              <div class="arch-tip"><b>比较成本时怎样避免重复计算？</b><p>核对各方法 predictor.json 中的 source_sha256。公共生成成本按原始 manifest.json 的 statistics 计一次。再分方法记录 forward_sequences、answer_requests 和 answer_tokens。命中缓存时本次新增量可能为零。两个 Gain 的 probe_cost 反映端点构建成本，独立回放另计。</p></div>
+              <p>正式推理只需正常运行资源和<a href="#arch-predictor">匹配的预测器发布目录</a>。无需搬运原始库和离线缓存。线上读取模型状态的时机见<a href="#arch-hidden-state">单模型观测</a>。</p>
+              <p class="path">docs/architecture/shared-raw-trajectories.md · docs/guides/shared-trajectories.md<br>src/vbl_experiments/trajectories/identity.py · reader.py · schema.py<br>src/vbl_experiments/training/preparation.py · examples/14_shared_trajectories.py</p>
             </article>
             <article class="arch-topic" data-topic="arch-experiments" id="arch-experiments" hidden>
               <h3>从一批样本到可复现的对照实验</h3>
@@ -412,6 +472,7 @@ PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
                 <tr><th>datasets</th><td><code>configs/datasets/</code> 中的 custom.json 与 gsm8k-demo.json 供教学示例读取。正式配置 gsm8k.json 引用 v1.manifest.json，由实验层检查各分区。</td></tr>
                 <tr><th>models / backends</th><td><code>configs/models/</code> 登记模型路径和精度，<code>configs/backends/</code> 区分 Fake 与 vLLM 的执行参数。</td></tr>
                 <tr><th>tasks</th><td><code>configs/tasks/numeric.json</code> 组合 template、policy、contract 和补答 instruction。改变输出格式要同时修改提示和答案协议。</td></tr>
+                <tr><th>sampling</th><td><a href="#arch-sampling-config">configs/sampling/reasoning.json</a> 统一采集与正式推理的基础采样参数。实验级 collect.json 定义原始库容量。</td></tr>
                 <tr><th>workflows</th><td><code>configs/workflows/fixed.json</code> 定义每题预算、硬上限、补答和采样。示例 10 按实际批大小计算池总额。</td></tr>
                 <tr><th>evaluation</th><td><code>configs/evaluation/numeric.json</code> 定义评分容差与严格开关。示例 12 可以为同一份归档更换这组配置。</td></tr>
                 <tr><th>policies</th><td><code>configs/policies/</code> 按方法保存参数。<code>configs/predictors/</code> 按方法与模型组织预测器配置。直接调用 build_factory 时由 Python 代码显式传参。</td></tr>
@@ -467,18 +528,20 @@ PYTHONPATH=src .venv/bin/python -m tools.analysis.summarize "$out" \
               <p>重评校验原分区摘要，无需加载生成模型。汇总目录包含 report.md、runs.csv 和 summary.json。默认 basic 记录结果，decision 增加决策和授权，trace 保留完整事件。继续中断的实验时，保留原命令中的显式输出目录，增加 <code>--resume</code>。全新运行请换目录。</p>
               <h4 id="arch-predictor">何时需要重新训练 Predictor？</h4>
               <p>Fixed 和 RoundRobin 直接分配额度。其余六种方法各自拥有预测器。以 GreedyFinish 为例，<code>factory.py</code> 在注册后第一次授权前批量预测长度分布，<code>priority.py</code> 计算优先级，<code>policy.py</code> 决定发放和续额。改变预算档位可复用兼容权重，换基础模型、特征、模板或采样协议则需重新核对训练条件。</p>
-              <p>六种预测器各自发布到对应的 study-1 目录，保留完整发布清单、选模记录、训练配置与权重。预览出现 missing 时，检查对应方法的 publication.json、predictor.json、训练配置、选模报告与权重。仅有同名版本不能保证兼容。用 --check 核验摘要、模型和训练协议，该步骤不启动生成。</p>
+              <p>六种预测器默认从 raw-v1 读取共享轨迹，各自发布到对应的 study-1 目录，保留完整发布清单、选模记录、训练配置与权重。预览出现 missing 时，检查对应方法的 publication.json、predictor.json、训练配置、选模报告与权重。仅有同名版本不能保证兼容。用 --check 核验摘要、模型和训练协议，该步骤不启动生成。</p>
+              <p>以下是 GreedyFinish 的 32 + 16 题试训命令。首次使用可先看<a href="#arch-collect">12 + 7 题分步预检</a>，两种规模使用独立的临时目录。</p>
               <div class="command"><code>export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
 trial=$(mktemp -d /tmp/vbl-train.XXXXXXXX) || exit 1
-x=experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish
+x=experiments/gsm8k/qwen2.5-1.5b-instruct
 .venv/bin/python scripts/collect.py --config "$x/collect.json" \
-  --artifact-root "$trial/artifacts" --version trial1 --smoke 32 16 --engine vbl &amp;&amp;
-.venv/bin/python scripts/train.py --config "$x/train.json" --artifact-root "$trial/artifacts" --version trial1</code><button class="plain" data-action="snippet" aria-label="复制训练命令"><i data-icon="copy"></i></button></div>
-              <p>这里取前 32 道训练题和 16 道验证题。轨迹、特征与预测器写入 <code>$trial/artifacts</code>。把 run.json 复制到临时目录，将 <code>base</code> 改为原 base.json 的绝对路径，<code>predictor_version</code> 改为 trial1。用副本运行时指定 <code>--artifact-root "$trial/artifacts" --limit 39 --output "$trial/test"</code>。核对结果后清理本次临时目录。</p>
+  --artifact-root "$trial/artifacts" --version raw-trial --smoke 32 16 --engine vbl &amp;&amp;
+.venv/bin/python scripts/train.py --config "$x/greedy_finish/train.json" \
+  --source-version raw-trial --artifact-root "$trial/artifacts" --version trial1</code><button class="plain" data-action="snippet" aria-label="复制训练命令"><i data-icon="copy"></i></button></div>
+              <p>这里取前 32 道训练题和 16 道验证题。六种方法可以从 <code>raw-trial</code> 读取相同的原始推理 Token。换方法时只需替换训练配置，保留来源版本和产物根。特征、标签、补答与权重由各方法独立生成。把 <code>$x/greedy_finish/run.json</code> 复制到临时目录，将 <code>base</code> 改为原 base.json 的绝对路径，<code>predictor_version</code> 改为 trial1。用副本运行时指定 <code>--artifact-root "$trial/artifacts" --limit 39 --output "$trial/test"</code>。核对结果后清理本次临时目录。</p>
               <h4 id="arch-custom-policy">怎样把自己的算法放回同一条流程？</h4>
               <p>在<a href="#integration">接入实战</a>中将调度策略切到 LeastServed。下载的脚本会包含<a href="#develop">算法开发</a>里的完整类定义。这个策略只读本轮快照，给累计输出最少的可运行请求发放最多两个 Token。修改 <code>decide()</code> 就可以试验另一种分配规则，数据读取、模型调用和评分代码都能沿用。</p>
               <p>无状态策略可以直接用 <code>reasoning_policy=LeastServed()</code>。需要维护跨步队列或按批预测时，改用 <code>reasoning_policy_factory</code>，在每批的 <code>prepare(batch)</code> 中创建新实例。两个参数只能选一个。比较两次归档时，先按样本键对齐，再看各题的分配、消耗、是否补答与最终得分。</p>
-              <p class="path">src/vbl_experiments/config.py · dataset.py · runner.py · execution.py<br>scripts/collect.py · scripts/train.py · scripts/run.py · scripts/evaluate.py<br>docs/guides/dynamic.md · docs/guides/experiments.md</p>
+              <p class="path">src/vbl_experiments/config.py · dataset.py · runner.py · execution.py<br>scripts/collect.py · scripts/train.py · scripts/run.py · scripts/evaluate.py<br>docs/guides/shared-trajectories.md · docs/guides/experiments.md</p>
             </article>
             <article class="arch-topic" data-topic="arch-execution" id="arch-execution" hidden>
               <h3>一条请求由谁控制，谁来执行？</h3>

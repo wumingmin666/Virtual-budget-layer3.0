@@ -1,6 +1,7 @@
 """Release checks for built-in policies and the canonical GSM8K comparison."""
 
 import ast
+from importlib import import_module
 from importlib.util import resolve_name
 
 import pytest
@@ -34,12 +35,20 @@ def test_canonical_gsm8k_comparison(name):
     folder = MATRIX / name
     base = read(MATRIX / "base.json")
     train = read(folder / "train.json")
-    assert read(folder / "collect.json") == train
+    raw = read(MATRIX / "collect.json")
+    assert "policy" not in raw and raw["collection"]["splits"] == {"train": 6000, "validation": 700}
+    assert not (folder / "collect.json").exists()
+    impl = import_module(f"vbl_policies.{name}.training")
+    assert all(callable(getattr(impl, k)) for k in ("prepare", "preparation_spec", "fit_prepared"))
+    assert not any(
+        hasattr(impl, k) for k in ("collect", "collect_samples", "collection_spec", "fit_hidden")
+    )
     assert train == {
         "base": "../base.json",
         "policy": name,
         "training": f"{name}/{base['model']}",
         "version": train["version"],
+        "trajectory_version": raw["version"],
     }
     assert read(folder / "run.json") == {
         "base": "../base.json",
@@ -51,7 +60,15 @@ def test_canonical_gsm8k_comparison(name):
     }
     params = read(ROOT / "configs/predictors" / (train["training"] + ".json"))
     assert (params["method_id"], params["model"]) == (name, base["model"])
-    assert (params["train_count"], params["validation_count"]) == (6000, 700)
+    assert 0 < params["data"]["draws_per_question"] <= raw["collection"]["samples_per_question"]
+    assert 0 < params["data"]["hard_cap"] <= raw["collection"]["hard_cap"]
+    assert not params.keys() & {
+        "seed",
+        "samples_per_question",
+        "train_count",
+        "validation_count",
+        "hard_cap",
+    }
 
 
 def imported_modules(path):

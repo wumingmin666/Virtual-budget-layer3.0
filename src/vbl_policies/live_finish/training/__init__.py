@@ -1,31 +1,30 @@
-"""Private, exact-prefix survival data for LiveFinish."""
-
-from functools import partial
-
 from vbl.models import LAST_HIDDEN
 
-from ...common.eos_collection import collect_lengths, partition
 from ..protocol import protocol
 
-collect_samples = partial(collect_lengths, retain_tokens=True)
+__all__ = ["protocol", "fit_prepared", "preparation_spec", "prepare"]
 
 
-def collection_spec(cfg, params, index):
+def preparation_spec(cfg, params):
     if params["feature"] != LAST_HIDDEN or cfg["workflow"]["reasoning_sampling"]["ignore_eos"]:
         raise ValueError("LiveFinish requires last hidden states and natural EOS")
     return dict(
         representation=LAST_HIDDEN,
         trajectory_format="prefix_tokens_v1",
-        samples_per_question=params["samples_per_question"],
-        partition=partition(index),
         forecast_protocol=protocol(cfg),
     )
 
 
-def fit(target, records, meta, cfg, params, model_dir, index, features):
-    from .features import extract
+def prepare(view, context, params):
+    from ...common.prefix_states import private_prefixes
+    from ...common.training_rows import token_rows, training_groups
+
+    groups = training_groups(list(token_rows(view)), context.meta)
+    return private_prefixes(groups, context)
+
+
+def fit_prepared(target, prepared, meta, params):
     from .trainer import train
 
     meta["fit"] = params
-    data = extract(records, meta, model_dir, features, cfg["batch_size"])
-    return train(target, data, meta)
+    return train(target, prepared, meta)

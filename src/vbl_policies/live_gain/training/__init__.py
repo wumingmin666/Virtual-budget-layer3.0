@@ -1,15 +1,11 @@
-"""Private trajectory, observation and final-answer protocol for LiveGain."""
-
 from vbl.models import LAST_HIDDEN
 
-from ...common.eos_collection import partition
 from ..protocol import protocol
-from .collection import collect_samples
 
-__all__ = ["collect_samples", "collection_spec", "fit"]
+__all__ = ["protocol", "fit_prepared", "preparation_spec", "prepare"]
 
 
-def collection_spec(cfg, params, index):
+def preparation_spec(cfg, params):
     flow = cfg["workflow"]
     if (
         params["feature"] != LAST_HIDDEN
@@ -22,22 +18,26 @@ def collection_spec(cfg, params, index):
     return dict(
         representation=LAST_HIDDEN,
         trajectory_format="prefix_endpoints_v1",
-        samples_per_question=params["samples_per_question"],
-        partition=partition(index),
         forecast_protocol=protocol(cfg),
         answer_cap=flow["answer_budget"]["max_tokens"],
     )
 
 
-def fit(target, records, meta, cfg, params, model_dir, index, features):
-    from ...common.prefix_states import extract_groups, split_rows
+def prepare(view, context, params):
+    from ...common.answer_data import label_endpoints
+    from ...common.prefix_states import private_prefixes
+    from ...common.training_rows import token_rows, training_groups
     from .labels import annotate
+
+    rows = list(token_rows(view))
+    groups = training_groups(rows, context.meta)
+    label_endpoints(rows, context)
+    data = private_prefixes(groups, context)
+    return {k: annotate(v, groups[k], context.meta) for k, v in data.items()}
+
+
+def fit_prepared(target, prepared, meta, params):
     from .trainer import train
 
-    if meta["seed"] != params["seed"]:
-        raise ValueError("LiveGain collection seed changed")
     meta["fit"] = params
-    groups = split_rows(records, meta)
-    prefixes = extract_groups(groups, meta, model_dir, features, cfg["batch_size"])
-    data = {k: annotate(v, groups[k], meta) for k, v in prefixes.items()}
-    return train(target, data, meta)
+    return train(target, prepared, meta)

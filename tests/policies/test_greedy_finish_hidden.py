@@ -1,16 +1,11 @@
-import json
 from types import SimpleNamespace
 
 import pytest
 
-from vbl import VBLRuntime
-from vbl.backends import FakeBackend, FakeRequest
-from vbl_experiments.manifest import digest, write
-from vbl_policies import FixedPolicy, Member, PolicyBatch, build_factory, run_fixed
+from vbl_experiments.manifest import write
+from vbl_experiments.protocol import partition
+from vbl_policies import FixedPolicy, Member, PolicyBatch, build_factory
 from vbl_policies.greedy_finish.protocol import protocol
-from vbl_policies.greedy_finish.training import collection as experiment
-from vbl_tasks import NumericTask, TaskInput
-from vbl_workflows import ScriptedModelAdapter
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("safetensors")
@@ -50,28 +45,31 @@ def test_soft_targets_eos_at_cap_and_truncation():
         targets([dict(draws=samples)], 8, 4, 4)
 
 
-def test_collection_uses_unique_seeds_and_no_answer_labels(tmp_path, monkeypatch):
+def test_collection_uses_unique_seeds_and_no_answer_labels():
+    from vbl_experiments.trajectories.collector import sample_batch
+    from vbl_experiments.trajectories.identity import seed_for
+
     seen = []
+    protocol = dict(dataset_id="d", dataset_version="v", seed=40, hard_cap=8, eos_ids=[99])
+    batch = {sid: dict(token_ids=[1]) for sid in "ab"}
 
-    def run(rt, requests, **kwargs):
-        seen.extend(r.seed for r in requests.values())
-        fake = {k: FakeRequest(8 if r.seed % 2 else 9) for k, r in requests.items()}
-        return run_fixed(rt, fake, **kwargs)
+    def run(jobs):
+        for sid, i, _, seed in reversed(list(jobs)):
+            seen.append(seed)
+            eos = sid == "b"
+            yield sid, i, [1] * 7 + [99 if eos else 1], eos
 
-    monkeypatch.setattr("vbl_policies.common.eos_collection.run_fixed", run)
-    sets = {
-        s: [SimpleNamespace(inputs=[TaskInput(k, {"question": k}) for k in keys])]
-        for s, keys in [("train", "ab"), ("validation", "cd")]
-    }
-    cfg = {"workflow": dict(reasoning_hard_cap=8, reasoning_sampling={"temperature": 0.7})}
-    with VBLRuntime(FakeBackend()) as rt:
-        experiment.collect_lengths(
-            rt, ScriptedModelAdapter({}), NumericTask(), cfg, sets, tmp_path, 40, 3
-        )
-    assert seen == list(range(40, 52))
-    rows = list(map(json.loads, (tmp_path / "train.jsonl").read_text().splitlines()))
-    assert [set(r) for r in rows] == [{"prompt", "sample_id", "draws"}] * 2
-    assert [r["draws"][0]["eos"] for r in rows] == [False, True]
+    for split in ("train", "validation"):
+        rows = sample_batch(run, protocol, split, batch, 0, 3)
+        for r in rows:
+            assert set(r) == {"prompt", "split", "sample_id", "draws"}
+            assert [d["seed"] for d in r["draws"]] == [
+                seed_for(protocol, split, r["sample_id"], i) for i in range(3)
+            ]
+            for d in r["draws"]:
+                assert set(d) == {"length", "eos", "draw_id", "seed", "token_ids", "finish_reason"}
+        assert [r["draws"][0]["eos"] for r in rows] == [False, True]
+    assert len(set(seen)) == 12
 
 
 def test_protocol_separates_budget_from_generation():
@@ -89,7 +87,7 @@ def test_protocol_separates_budget_from_generation():
     cfg["task"]["template"] = "one"
     cfg["workflow"]["reasoning_sampling"]["temperature"] = 0.8
     assert protocol(cfg) != p
-    split = experiment.partition({"validation": {"ids": list(range(700))}})
+    split = partition({"validation": {"ids": list(range(700))}})
     assert len(split["selection"]) == 400 and len(split["replay"]) == 300
 
 
@@ -104,10 +102,9 @@ class TinyEncoder:
         return torch.tensor([[p[0], p[-1]] for p in prompts], dtype=torch.bfloat16)
 
 
-def test_fit_freeze_replay_cross_cap_and_integrity(tmp_path):
+def test_fit_freeze_replay_cross_cap_and_integrity(tmp_path, fit_initial, monkeypatch):
     from tools.policies.greedy_finish.replay import replay
     from vbl_policies.greedy_finish.predictor import GreedyFinishPredictor
-    from vbl_policies.greedy_finish.training.trainer import fit_hidden
 
     torch.set_num_threads(1)
     rows = [
@@ -119,8 +116,6 @@ def test_fit_freeze_replay_cross_cap_and_integrity(tmp_path):
         for i, k in enumerate("abcd")
     ]
     data = dict(train=rows[:2], validation=rows[2:])
-    valid_path = tmp_path / "validation.jsonl"
-    valid_path.write_text("".join(json.dumps(r) + "\n" for r in rows[2:]))
     meta = dict(
         method_id="greedy_finish",
         hard_cap=8,
@@ -131,18 +126,20 @@ def test_fit_freeze_replay_cross_cap_and_integrity(tmp_path):
         train_count=2,
         representation="last_hidden_state",
         partition=dict(selection=["c"], replay=["d"]),
-        source_hashes=dict(validation=digest(valid_path)),
     )
     enc = TinyEncoder()
-    model, report = fit_hidden(tmp_path, data, meta, enc, 2)
+    model, report = fit_initial(data, meta, enc, 2)
     assert enc.calls == 2
     assert len(report["candidates"]) == 6 and model["head"] == "mlp"
     assert meta["validation"]["nll"] == min(
         r["metrics"]["nll"] for r in report["candidates"] if r["metrics"]["head"] == "mlp"
     )
     # Held-out labels must not influence the frozen weights or the selected seed.
+    from copy import deepcopy
+
+    held = deepcopy(rows[-1])
     rows[-1]["draws"][0]["length"] = 8
-    same, _ = fit_hidden(tmp_path, data, meta, enc, 2)
+    same, _ = fit_initial(data, meta, enc, 2)
     assert same == model and enc.calls == 2
     write(tmp_path / "selection.json", report)
     checkpoint = tmp_path / "predictor.json"
@@ -163,6 +160,10 @@ def test_fit_freeze_replay_cross_cap_and_integrity(tmp_path):
     assert hasattr(prepared.policy, "observations")
     with pytest.raises(ValueError, match="BF16"):
         predictor.batch_cdf(states.float(), [8])
+    monkeypatch.setattr(
+        "tools.policies.greedy_finish.replay.shared_rows",
+        lambda *_: ({}, [held], enc([held["prompt"]])),
+    )
     result = replay(tmp_path, [4], [2], 2, 2)
     assert result["questions"] == 1 and len(result["results"]) == 5
     assert all(r["natural_eos"] == 1 for r in result["results"])
@@ -180,3 +181,38 @@ def test_replay_distinguishes_eos_at_cap_from_censoring():
 
     rows = [dict(sample_id=i, draws=[dict(length=8, eos=i == "a")]) for i in "ab"]
     assert rollout(rows, 0, 8, 8, FixedPolicy()) == (1, 16)
+
+
+def test_diagnostics_follow_actual_question_and_batch_counts(tmp_path):
+    import json
+
+    import numpy as np
+
+    from tools.analysis.paired import paired_delta
+    from tools.policies.greedy_finish.diagnostics import cell_outcomes
+
+    predictions = []
+    scores = []
+    for i in range(5):
+        key = {"sample_id": str(i)}
+        predictions.append(
+            json.dumps(
+                dict(
+                    key=key,
+                    batch_id=i // 2,
+                    reasoning=dict(reason="natural_eos", token_ids=[1, 2]),
+                    finalization=None,
+                    reasoning_answer={"status": "valid"},
+                )
+            )
+        )
+        scores.append(json.dumps(dict(key=key, scorable=True, correct=True)))
+    (tmp_path / "evaluation").mkdir()
+    (tmp_path / "predictions.jsonl").write_text("\n".join(predictions))
+    (tmp_path / "evaluation/scores.jsonl").write_text("\n".join(scores))
+    keys, observations = cell_outcomes(tmp_path, 5, 2)
+    assert keys == list("01234") and observations.shape == (5, 5)
+    assert paired_delta(np.stack([observations]), 2)["correct"]["delta_pp"] == 100
+    for n, size in ((4, 2), (5, 3)):
+        with pytest.raises(ValueError, match="batching"):
+            cell_outcomes(tmp_path, n, size)

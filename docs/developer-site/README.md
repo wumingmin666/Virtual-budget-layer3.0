@@ -12,6 +12,8 @@
 
 [模型状态观测](dist/index.html#arch-hidden-state)说明通用观测能力、LiveFinish 接入、LiveCorrect 的单模型调度和其他内置方法的特征来源。更新后端能力、策略输入或权重格式时，一并核对 `dist/content.js` 的方法表与 API 索引。小样本命令将输出和试训权重放到项目外的临时目录，沿用同一终端中的变量运行后续命令。
 
+[采样与共享轨迹](dist/index.html#arch-sampling)展示六种方法的私有准备流程。[裁剪模拟](dist/index.html#arch-projection)同步更新示例 14 的参数。修改采集配置、采样协议或方法配置后，先运行 `sync_examples.py`，再用 `export_guide.py` 导出。新增方法时同时更新 `dist/sampling.js` 的方法说明，修改试采规模时核对正文、命令和读取条数。
+
 ## 架构图导览
 
 从[框架分层总图](dist/index.html#arch-overview-map)开始，切换生成路径、预算控制和参考答案，点击图中模块打开对应章节。每张图都可以放大查看。搜索“架构图”可找到全部图解。
@@ -54,3 +56,5 @@ PYTHONPATH=src python3 docs/developer-site/record_demo.py
 - `dist/app.js` 负责回放、预算交易、搜索、代码展示与主题切换。
 - `dist/style.css` 和 `dist/sections.css` 分别定义基础布局、内容区和响应式样式。
 - 字体使用 Inter 和 Noto Sans SC，许可文件位于 `dist/`。中文字体仅包含页面所用字形。修改中文内容时可用 FontTools 从 Noto Sans SC 的 400 和 700 字重重新生成子集。
+
+[预测器训练](dist/index.html#arch-predictor)示例从实验级配置采集一次。跨方法复用、按需准备、留出回放和版本迁移见[共享轨迹指南](../guides/shared-trajectories.md)。更新页面示例后运行 `python3 docs/developer-site/sync_examples.py` 同步内嵌内容。

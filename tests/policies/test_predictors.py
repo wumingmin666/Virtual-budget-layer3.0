@@ -4,12 +4,10 @@ import sys
 import pytest
 
 from vbl import VBLRuntime
-from vbl.backends import FakeBackend
 from vbl_datasets import GSM8KAdapter
-from vbl_evaluation import NumericScorer
-from vbl_experiments.training.sampling import questions
+from vbl_experiments.dataset import questions
 from vbl_tasks import NumericTask
-from vbl_workflows import AnswerBudget, ReasoningWorkflow, ScriptedModelAdapter
+from vbl_workflows import ReasoningWorkflow, ScriptedModelAdapter
 
 
 def example(tmp_path):
@@ -62,21 +60,15 @@ def test_label_changes_training_fingerprint_but_not_online_inputs(tmp_path, init
         assert runs[0] == runs[1] and runs[0][0]
 
 
-def test_exact_probes(tmp_path):
+def test_exact_probes(tmp_path, saved_draws):
     batch = next(example(tmp_path).iter_batches(2))
-    with VBLRuntime(FakeBackend()) as rt:
-        model = ScriptedModelAdapter({"A": r"\boxed{4}", "B": "?" * 30}, {"A": "7", "B": "5"})
-        wf = ReasoningWorkflow(rt, model, NumericTask(), answer_budget=AnswerBudget.guaranteed(4))
-        from vbl_policies.live_gain.training.collection import sample_batch
-
-        rows = sample_batch(wf, batch, NumericScorer(), 16, 4, 25, 2)
-        samples = [row["draws"][0] for row in rows]
-        assert samples[0]["tokens"] == tuple(map(ord, r"\boxed{4}"))
-        assert samples[0]["sources"][-1] == "natural"
-        assert rows[1]["draws"][1]["requests"] == 4
-        assert samples[0]["success"] == [0, 0, 0, 1, 1]
-        assert samples[1]["success"] == [1] * 5 and not samples[1]["eos"]
-        assert not rt._pools
+    rows = saved_draws(batch, {"A": r"\boxed{4}", "B": "?" * 30}, {"A": "7", "B": "5"})
+    samples = [row["draws"][0] for row in rows]
+    assert samples[0]["tokens"] == tuple(map(ord, r"\boxed{4}"))
+    assert samples[0]["sources"][-1] == "natural"
+    assert rows[1]["draws"][1]["requests"] == 4
+    assert samples[0]["success"] == [0, 0, 0, 1, 1]
+    assert samples[1]["success"] == [1] * 5 and not samples[1]["eos"]
 
 
 def test_no_training_imports():

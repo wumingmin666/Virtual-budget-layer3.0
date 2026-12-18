@@ -27,11 +27,11 @@ function setupProjectGuide(){
       ["加入对照","experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/run.json","methods 列出待比较的方法。保留相同输入、采样与预算，检查触发时机和成本。"],
       ["先写一个最小策略","arch-first-policy"]],
     train:[
-      ["采集轨迹","artifacts/trajectories/","scripts/collect.py 使用训练与验证分区。保留原始轨迹有助于复用数据。"],
-      ["提取特征","artifacts/features/","三个初始预测方法、LiveFinish、LiveCorrect 和 LiveGain 在训练时按需缓存隐藏状态。改变隐藏层或窗口时先检查缓存与训练协议。"],
-      ["保存预测器","artifacts/predictors/","scripts/train.py 按版本发布 predictor.json 与 publication.json。初始预测方法、LiveFinish、LiveCorrect 和 LiveGain 另存选模报告与独立权重。"],
+      ["采集轨迹","artifacts/trajectories/","scripts/collect.py 从实验级 collect.json 生成共享原始库，只含训练和验证题的输入与原始输出。"],
+      ["提取特征","artifacts/features/","六种方法分别提取和缓存隐藏状态，按需在各自的 derived 目录内生成标签、补答与评分。"],
+      ["保存预测器","artifacts/predictors/","scripts/train.py 用 --source-version 选择原始库，用 --version 指定权重版本。保留完整发布目录与选模报告。"],
       ["推理复用","src/vbl_experiments/runner.py","已有兼容权重时可以跳过采集和训练。仅修改平均预算可以复用同一预测器。"],
-      ["查看训练和发布流程","arch-predictor"]]
+      ["查看共享轨迹和六种方法的训练流程","arch-sampling"]]
   };
   function showTask(key){
     select("[data-project]","project",key);
@@ -87,5 +87,6 @@ function setupProjectGuide(){
   $$("[data-scope]").forEach(b=>b.onclick=()=>{scope=b.dataset.scope;showPlan()});
   $$("[data-stage]").forEach(b=>b.onclick=()=>{stage=b.dataset.stage;showPlan()});
   showPlan();
+  setupSampling();
 }
 

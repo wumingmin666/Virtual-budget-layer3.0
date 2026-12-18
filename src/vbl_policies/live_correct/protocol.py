@@ -10,7 +10,7 @@ def protocol(cfg):
     fields = dict(
         method="live_correct",
         target=SCHEMA,
-        task=cfg["task"],
+        task={k: v for k, v in cfg["task"].items() if k != "instruction"},
         evaluation=cfg["evaluation"],
         reasoning_sampling=cfg["workflow"]["reasoning_sampling"],
         dtype=cfg["model"]["dtype"],

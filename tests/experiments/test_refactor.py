@@ -9,7 +9,6 @@ from vbl_experiments.config import resolve
 from vbl_experiments.dataset import load_data
 from vbl_experiments.manifest import DEFAULT, digest, model_files, read
 from vbl_experiments.resources import child, existing, protect_output, roots
-from vbl_experiments.training.storage import collect_shards
 
 
 def test_resource_precedence_and_readonly(tmp_path, monkeypatch):
@@ -66,31 +65,6 @@ def test_default_directories_accept_local_files(tmp_path, monkeypatch):
     for resource in (questions, model):
         with pytest.raises(ValueError, match="overlaps"):
             protect_output(resource.parent / "run", paths)
-
-
-def test_atomic_batch_resume_and_integrity(tmp_path):
-    batches = {
-        "train": [SimpleNamespace(inputs=[SimpleNamespace(sample_id=str(i))]) for i in range(3)]
-    }
-    calls = []
-
-    def sample(part, stage, seed):
-        calls.append(seed)
-        if len(calls) == 2:
-            raise InterruptedError
-        row = dict(sample_id=part["train"][0].inputs[0].sample_id)
-        (stage / "train.jsonl").write_text(json.dumps(row) + "\n")
-
-    args = (batches, tmp_path, dict(seed=20, samples_per_question=5), sample)
-    with pytest.raises(InterruptedError):
-        collect_shards(*args)
-    assert not (tmp_path / "train.jsonl").exists()
-    collect_shards(*args)
-    assert calls == [20, 25, 25, 30]
-    assert len((tmp_path / "train.jsonl").read_text().splitlines()) == 3
-    (tmp_path / "shards/train-001.jsonl").write_text("")
-    with pytest.raises(ValueError, match="changed"):
-        collect_shards(*args)
 
 
 @pytest.fixture
@@ -209,51 +183,49 @@ assert not hasattr(vbl_policies, "run_static")
     )
 
 
-def test_versioned_feature_and_shard_contract():
-    from vbl_policies.greedy_finish.training import length_checker
+def test_native_batch_processing_without_gpu(monkeypatch):
+    import sys
 
-    validate = length_checker(dict(samples_per_question=2, hard_cap=256))
-    samples = [{"seed": 5, "length": 256, "eos": True}, {"seed": 6, "length": 256, "eos": False}]
-    rows = [dict(sample_id="a", prompt=[12], draws=samples)]
-    validate(rows, [("a", [12])], 5)
-    with pytest.raises(ValueError, match="seed"):
-        validate(rows, [("a", [12])], 4)
-    samples[-1]["length"] = 255
-    with pytest.raises(ValueError, match="EOS"):
-        validate(rows, [("a", [12])], 5)
+    from vbl_experiments.trajectories.native import native_requests
 
-
-def test_native_batch_processing_without_gpu(tmp_path, monkeypatch):
-    from collections import deque
-    from types import ModuleType
-
-    from vbl_experiments.training.native import sample
-    from vbl_policies.greedy_finish.training import length_checker
-
-    module = ModuleType("vllm")
-    module.SamplingParams = SimpleNamespace
-    params = ModuleType("vllm.sampling_params")
-    params.RequestOutputKind = SimpleNamespace(FINAL_ONLY="last")
-    monkeypatch.setitem(sys.modules, "vllm", module)
-    monkeypatch.setitem(sys.modules, "vllm.sampling_params", params)
+    submitted = []
+    pending = []
+    closed = []
 
     class Engine:
-        def __init__(self):
-            self.pending = []
+        engine_core = SimpleNamespace(shutdown=lambda: closed.append(True))
 
-        def add_request(self, rid, prompt, options):
-            assert options.max_tokens == 4 and int(rid) == options.seed
-            self.pending.append(rid)
+        @classmethod
+        def from_engine_args(cls, args, **kwargs):
+            assert args.max_num_seqs == 2
+            return cls()
+
+        def add_request(self, rid, prompt, params):
+            assert params.max_tokens == 2 and not params.detokenize
+            submitted.append((rid, prompt["prompt_token_ids"], params.seed))
+            pending.append(rid)
+            assert len(pending) <= 2
 
         def step(self):
-            item = SimpleNamespace(token_ids=[5, 6], finish_reason="stop")
-            return [SimpleNamespace(finished=True, request_id=self.pending.pop(), outputs=[item])]
+            rid = pending.pop()
+            out = SimpleNamespace(
+                token_ids=[5, 6], finish_reason="stop" if rid == "0" else "length"
+            )
+            return [SimpleNamespace(finished=True, request_id=rid, outputs=[out])]
 
-    path = tmp_path / "train-000.jsonl"
-    jobs = deque([(path, [("a", [12]), ("b", [22])], 5)])
-    sample(
-        Engine(), jobs, 4, {6}, {}, 2, 4, length_checker(dict(samples_per_question=2, hard_cap=4))
-    )
-    records = list(map(json.loads, path.read_text().splitlines()))
-    assert [s["seed"] for s in records[0]["draws"]] == [5, 7]
-    assert read(path.with_suffix(".sha256")) == digest(path)
+    for name, attrs in {
+        "vllm": dict(SamplingParams=SimpleNamespace),
+        "vllm.engine.arg_utils": dict(EngineArgs=SimpleNamespace),
+        "vllm.sampling_params": dict(RequestOutputKind=SimpleNamespace(FINAL_ONLY=1)),
+        "vllm.v1.engine.llm_engine": dict(LLMEngine=Engine),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace(**attrs))
+    with native_requests(
+        dict(path="model", dtype="auto", max_model_len=64),
+        dict(max_num_seqs=2, memory=0.5),
+        dict(sampling={}, hard_cap=2),
+    ) as run:
+        result = list(run([("a", 0, [1], 40), ("b", 0, [2], 41), ("a", 1, [1], 42)]))
+    assert result == [("b", 0, [5, 6], False), ("a", 1, [5, 6], False), ("a", 0, [5, 6], True)]
+    assert submitted == [("0", [1], 40), ("1", [2], 41), ("2", [1], 42)]
+    assert closed == [True]

@@ -74,6 +74,9 @@ def test_publication(tmp_path):
         dataset_id="gsm8k",
         dataset_version="v1",
         predictor_version="fresh",
+        source_schema="raw_trajectory_v1",
+        source_version="raw-test",
+        source_sha256="a" * 64,
         partition=partition,
         smoke=False,
         **cfg["training_identity"],
@@ -88,6 +91,8 @@ def test_publication(tmp_path):
     verify()
     for change in (
         dict(edition=None),
+        dict(source_schema=None),
+        dict(source_sha256=""),
         dict(smoke=True),
         dict(model_id="wrong"),
         dict(partition={}),

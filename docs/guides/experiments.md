@@ -19,7 +19,7 @@ x=experiments/gsm8k/qwen2.5-1.5b-instruct
 "$py" scripts/run.py --config "$x/main.json" --formal --preview
 ```
 
-预览仅读取配置并列出预测器发布文件是否存在。八种方法、两档预算和三个种子共 48 个单元。正式评测前，六个学习方法各自使用 collect.json 和 train.json 重新采集、训练，默认版本为 study-1。保留整个预测器版本目录，包括 publication.json、训练配置、选模报告和权重。发布清单用于发现文件变化，不能替代可信来源。使用 `--formal --check` 检查实际资源，去掉 `--check` 才启动正式生成。恢复时必须匹配分区、题序、版本、权重、依赖和源代码。开发结果不得用于主排名。
+预览仅读取配置并列出预测器发布文件是否存在。八种方法、两档预算和三个种子共 48 个单元。正式评测前，六种学习方法使用[公共采集入口](shared-trajectories.md)，对一份原始库只需采集一次。每个方法单独训练，默认权重版本为 study-1。保留整个预测器版本目录，包括 publication.json、训练配置、选模报告和权重。发布清单用于发现文件变化，不能替代可信来源。使用 `--formal --check` 检查实际资源，去掉 `--check` 才启动正式生成。恢复时必须匹配分区、题序、版本、权重、依赖和源代码。开发结果不得用于主排名。
 
 ## 1. 放置数据集和模型
 
@@ -46,7 +46,7 @@ models/llm/Qwen2.5-1.5B-Instruct/
 | 第 2 节的 GSM8K Fake 实验 | 已处理的 `calibration.jsonl` |
 | Fixed 正式测试 | 测试集和完整生成模型目录 |
 | GreedyFinish 正式测试 | 测试集、匹配的生成模型，以及该方法的 `predictor.json` 和其中指定的权重 |
-| GreedyFinish 采集与训练 | 训练集、验证集和匹配的生成模型 |
+| 公共采集和六种学习方法的训练 | 训练集、验证集和匹配的生成模型 |
 
 若使用分片权重，请保留索引与所有分片。需要自行训练时见第 4 节。
 
@@ -98,24 +98,27 @@ cfg="$x/greedy_finish/run.json"
 
 三个初始预测方法的 `manifest.json → methods → 方法标识 → feature_source` 和单元 `run_config.json → metadata → method → feature_source` 记录 `provider=vllm_v1`、`boundary=prompt_end`、`feature=post_norm_last_valid_bf16_v1`。训练清单描述离线来源。缺少该字段的历史运行要按当时的源码与报告识别，不进入主表。对照计时应分开看 `observation_seconds`、`prediction_seconds` 和 `solve_seconds`，三项已包含在推理阶段墙钟内。
 
-LiveCorrect 的 `feature_source.boundary` 为 `committed_prefix`。其正式版本名为 `study-1`，`--engine vbl` 采集自然输出和条件标签，使用独立的 `head.safetensors`。见[小规模复现与回放](../policies/live_correct.md#73-运行与接入)。
+LiveCorrect 的 `feature_source.boundary` 为 `committed_prefix`。其正式版本名为 `study-1`，从共享轨迹提取自然输出与条件标签，使用独立的 `head.safetensors`。见[小规模复现与回放](../policies/live_correct.md#73-运行与接入)。
 
-[LiveGain](../policies/live_gain.md#73-运行与接入) 同样使用 `study-1` 和 `--engine vbl`，独立采集推理 Token IDs 和全部端点的最终评分。采集、训练和运行须使用匹配的补答协议。
+[LiveGain](../policies/live_gain.md#73-运行与接入) 同样使用 `study-1`，从共享轨迹独立准备前缀补答与评分。私有准备、训练和运行须使用匹配的补答协议。
 
-## 4. 独立采集、训练与选模
+## 4. 共享采集、独立训练与选模
 
-首次小样本试验请选择未占用的版本。以下采集需要 GPU。
+六种学习方法的[完整操作与复用说明](shared-trajectories.md)包括增量采集、只准备数据与来源校验。首次小样本试验请选择未占用的版本。以下采集需要 GPU。
 
 ```bash
 export PYTHONPATH=.deps/vllm:src
-"$py" scripts/collect.py --config "$x/greedy_finish/collect.json" \
-  --artifact-root "$trial/artifacts" --version trial1 --smoke 32 16 --engine vbl
-"$py" scripts/train.py --config "$x/greedy_finish/train.json" --artifact-root "$trial/artifacts" --version trial1
+"$py" scripts/collect.py --config "$x/collect.json" \
+  --artifact-root "$trial/artifacts" --version raw-trial --smoke 32 16 --engine vbl
+"$py" scripts/train.py --config "$x/greedy_finish/train.json" --artifact-root "$trial/artifacts" \
+  --source-version raw-trial --version trial1
 ```
 
-`--smoke 32 16` 表示取前 32 道训练题和 16 道验证题。试验版本仅限开发分区。试训时将运行配置副本放到 `$trial`，把 `base` 改为公共配置的绝对路径、`predictor_version` 改为 `trial1`。运行时传入 `--artifact-root "$trial/artifacts" --limit 39 --output "$trial/test"`。正式采集去掉 `--smoke`，采集和训练都去掉临时 `--artifact-root`，使用正式版本号和完整分区。原生长度采集只适用于 GreedyFinish 和 KnapsackFinish。GreedyGain 与三个 Live 方法使用 `--engine vbl`。采用原生采集时单独启动进程，将采集命令改用 `PYTHONPATH=.deps/vllm-clean:src` 和 `--engine native`。`--sequences` 与 `--memory` 控制原生引擎并发与显存比例，默认 1152 和 0.45。推理对照仍使用补丁版。
+`--smoke 32 16` 表示取前 32 道训练题和 16 道验证题。试验版本仅限开发分区。试训时将运行配置副本放到 `$trial`，把 `base` 改为公共配置的绝对路径、`predictor_version` 改为 `trial1`。运行时传入 `--artifact-root "$trial/artifacts" --limit 39 --output "$trial/test"`。正式采集去掉 `--smoke`，采集和训练都去掉临时 `--artifact-root`，使用正式版本号和完整分区。
 
-中断时使用原采集参数重试，会检查同版本待发布目录中的分片。训练输入版本默认等于输出版本。`--source-version study-1 --version trial2` 可基于既有轨迹另训权重，不覆盖 v1。两条命令都支持 `--check`。版本路径均为 `<dataset>/<model>/<method>/<version>`，对应 `artifacts/trajectories/`、`artifacts/features/` 和 `artifacts/predictors/`。对于三个初始预测方法，新训练的候选头与选模记录留在同一预测器版本目录。请保留完整发布目录。三种 Live 方法各自按前缀缓存 BF16 特征，保存 `selection.json` 和入选的 `head.safetensors`。LiveGain 的 `bce_only/` 权重仅供离线回放。
+公共采集在两种引擎下均保留完整输出 Token IDs。两种 Gain 方法从原始轨迹生成补答时使用补丁版 vLLM。采用原生采集时单独启动进程，将采集命令改用 `PYTHONPATH=.deps/vllm-clean:src` 和 `--engine native`。`--sequences` 与 `--memory` 控制原生引擎并发与显存比例，默认 1152 和 0.45。推理对照仍使用补丁版。
+
+中断时使用原采集参数重试，会检查同版本待发布目录中的分片。两条命令都支持 `--check`。公共原始库位于 `artifacts/trajectories/<dataset>/<model>/<trajectory_version>/`，默认来源为 raw-v1。每个模型实验目录只有一份 `collect.json`。训练输入版本由 `trajectory_version` 选择，输出权重版本由 `version` 指定。所有权重均位于 `artifacts/predictors/<dataset>/<model>/<method>/<version>/`，请保留完整发布目录。三种 Live 方法各自按前缀缓存 BF16 特征，保存 `selection.json` 和入选的 `head.safetensors`。LiveGain 的 `bce_only/` 权重仅供离线回放。
 
 ## 5. 可选研究工具
 
@@ -125,12 +128,10 @@ export PYTHONPATH=src
   --output "$trial/gf39/scheduling.json"
 key=gsm8k/qwen2.5-1.5b-instruct/greedy_finish/trial1
 "$py" -m tools.policies.greedy_finish.replay \
-  --predictor "$trial/artifacts/predictors/$key" --features "$trial/artifacts/features/$key" \
-  --trajectories "$trial/artifacts/trajectories/$key" --output "$trial/replay-trial1.json"
+  --predictor "$trial/artifacts/predictors/$key" --output "$trial/replay-trial1.json"
 ```
 
-调度分析要求 Decision 或 Trace。回放还需 `selection.json`、候选头、缓存和验证轨迹。若训练和采集版本不同，特征与轨迹路径使用来源版本。运行回放还需要提供完整的训练产物。
-
+调度分析要求 Decision 或 Trace。回放需要完整的预测器发布目录、相应模型、数据集与匹配的公共原始版本。首次回放单独准备留出题的特征及所需标签，后续回放按需复用。离线缓存和原始库都不参与正式推理。
 
 ## 6. 数据审计和跨运行比较
 
@@ -140,4 +141,4 @@ key=gsm8k/qwen2.5-1.5b-instruct/greedy_finish/trial1
 
 这是显式的离线清单核验，会读取所有分区并检查文件摘要、切片范围、重复 ID 和统一空白及大小写后的重复题面。不会生成答案。开发运行只加载 development 对应文件。登记新数据集时准备 train、validation、development 和 test 分区，审阅核验命令给出的 training_identity 后写入数据清单。分区可用 source_samples 标明原文件记录数，offset 指定起始行偏移，samples 指定视图大小。
 
-使用 `python -m tools.analysis.summarize RUN_A --compare-with RUN_B --output NEW_DIR` 核验两个完整运行的公共配置、样本顺序、模型、依赖和代码摘要，允许方法及其选项不同。只输出 RUN_A 报告，不合并两个目录。单独汇总未完成矩阵时列出缺失项，跳过整组排名。逐单元 CSV 提供直接正确、补答、零推理与推理余额，采集及拟合耗时保存在学习型方法的 training 元数据。速度比较另行统一预热并轮换执行顺序。
+使用 `python -m tools.analysis.summarize RUN_A --compare-with RUN_B --output NEW_DIR` 核验两个完整运行的公共配置、样本顺序、模型、依赖和代码摘要，允许方法及其选项不同。只输出 RUN_A 报告，不合并两个目录。单独汇总未完成矩阵时列出缺失项，跳过整组排名。逐单元 CSV 提供直接正确、补答、零推理与推理余额，公共采集成本见来源清单的 `statistics`，各方法的准备与拟合成本见 `predictor.json` 的 `metadata`。速度比较另行统一预热并轮换执行顺序。

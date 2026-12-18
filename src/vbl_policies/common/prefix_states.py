@@ -75,24 +75,7 @@ def digest(path: Path) -> str:
     return checksum.hexdigest()
 
 
-def split_rows(records, meta):
-    validation = records["validation"]
-    selection, replay = (set(meta["partition"][k]) for k in ("selection", "replay"))
-    if (
-        not selection
-        or not replay
-        or selection & replay
-        or selection | replay != {r["sample_id"] for r in validation}
-        or (selection | replay) & {r["sample_id"] for r in records["train"]}
-    ):
-        raise ValueError("invalid prefix partition")
-    return {
-        "train": records["train"],
-        "selection": [r for r in validation if r["sample_id"] in selection],
-    }
-
-
-def extract_groups(groups, meta, model_dir, folder, batch_size):
+def extract_groups(groups, meta, model_dir, folder, batch_size, *, readonly=False):
     model = None
     result = {}
     width = json.loads((model_dir / "config.json").read_text())["hidden_size"]
@@ -110,6 +93,8 @@ def extract_groups(groups, meta, model_dir, folder, batch_size):
         name = hashlib.sha256(json.dumps(key).encode()).hexdigest()
         path = folder / f"{split}-{name}.bf16"
         marker = path.with_suffix(".sha256")
+        if readonly and not marker.is_file():
+            raise ValueError("missing prefix cache checksum")
         if not marker.exists():
             if model is None:
                 from transformers import AutoModel
@@ -144,3 +129,25 @@ def extract_groups(groups, meta, model_dir, folder, batch_size):
         tensor = torch.from_file(str(path), size=len(age) * width, dtype=torch.bfloat16)
         result[split] = Prefixes(tensor.view(-1, width), age, remaining, eos)
     return result
+
+
+def private_prefixes(groups, context):
+    """Grid and draw selection are private even when the underlying tokens coincide."""
+    meta = context.meta
+    key = dict(
+        feature=LAST_HIDDEN,
+        grid=[meta["hard_cap"], meta["interval"]],
+        draws=meta["samples_per_question"],
+        model=meta["model_sha256"],
+        order={s: [r["sample_id"] for r in rows] for s, rows in groups.items()},
+    )
+    with context.prefix_cache(key) as (folder, hit):
+        data = extract_groups(
+            groups, meta, context.model_dir, folder, context.batch_size, readonly=hit
+        )
+    meta["prefix_counts"] = {k: len(v.states) for k, v in data.items()}
+    meta["feature_sequences"] = (
+        sum(len(rows) for rows in groups.values()) * meta["samples_per_question"]
+    )
+    meta["forward_sequences"] = 0 if hit else meta["feature_sequences"]
+    return data

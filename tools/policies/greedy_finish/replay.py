@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
-
-from safetensors.torch import load_file
 
 from vbl import PoolSpec, QuerySpec, Reason, VBLRuntime
 from vbl.backends import FakeBackend, FakeRequest
@@ -34,30 +31,38 @@ def rollout(rows, draw, rate, cap, policy):
         return completed, rt.snapshot("p").consumed
 
 
-def inputs(folder, trajectories=None, features_dir=None):
+def shared_rows(folder, meta, source=None, config=None, *, include_train=False):
+    from tools.policies.shared_replay import verified_source
+    from vbl_policies.common.initial_data import lengths
+    from vbl_policies.greedy_finish.training.prepare import prompt_features
+
+    context, reader, prompts = verified_source(folder, source, "greedy_finish", config=config)
+    data = {
+        split: list(
+            lengths(
+                reader.rows(
+                    split, meta["samples_per_question"], meta["hard_cap"], prompts=prompts[split]
+                )
+            )
+        )
+        for split in (("train", "validation") if include_train else ("validation",))
+    }
+    held = set(meta["partition"]["replay"])
+    rows = [r for r in data["validation"] if r["sample_id"] in held]
+    if not rows or len(rows) != len(held):
+        raise ValueError("missing replay questions")
+    x, _ = prompt_features(rows, context)
+    return data, rows, x
+
+
+def inputs(folder, source=None, config=None):
     checkpoint = read(folder / "predictor.json")
     meta = checkpoint["metadata"]
     report = read(folder / "selection.json")
     if report["selected"]["mlp"] != checkpoint["model"]:
         raise ValueError("checkpoint and selection disagree")
-    file = (trajectories or folder) / "validation.jsonl"
-    cache = (features_dir or folder) / report["cache"]
-    if (
-        digest(file) != meta["source_hashes"]["validation"]
-        or digest(cache) != report["cache_sha256"]
-    ):
-        raise ValueError("replay data or feature cache changed")
-    with file.open() as f:
-        validation = [json.loads(line) for line in f]
-    held_out = set(meta["partition"]["replay"])
-    if not held_out or held_out.intersection(meta["partition"]["selection"]):
-        raise ValueError("invalid replay split")
-    indices = [i for i, r in enumerate(validation) if r["sample_id"] in held_out]
-    rows = [validation[i] for i in indices]
+    _, rows, features = shared_rows(folder, meta, source, config)
     ids = [r["sample_id"] for r in rows]
-    if set(ids) != held_out or len(ids) != len(held_out):
-        raise ValueError("missing replay question")
-    features = load_file(cache)["states"][meta["train_count"] :][indices]
     curves = {"prior": dict.fromkeys(ids, tuple(report["prior"]))}
     for name, spec in report["selected"].items():
         network = load_head(folder, spec, meta["hard_cap"] // meta["interval"] + 1)
@@ -65,8 +70,8 @@ def inputs(folder, trajectories=None, features_dir=None):
     return meta, rows, curves
 
 
-def replay(folder, rates, quanta, batch_size, capacity, trajectories=None, features_dir=None):
-    meta, rows, curves = inputs(folder, trajectories, features_dir)
+def replay(folder, rates, quanta, batch_size, capacity, source=None, config=None):
+    meta, rows, curves = inputs(folder, source, config)
     cap, draws = meta["hard_cap"], meta["samples_per_question"]
     if min(batch_size, capacity, *quanta, *rates) < 1 or max(rates) > cap:
         raise ValueError("invalid replay settings")
@@ -123,8 +128,8 @@ def replay(folder, rates, quanta, batch_size, capacity, trajectories=None, featu
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--features", type=Path)
-    parser.add_argument("--trajectories", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--source", type=Path)
     parser.add_argument("--predictor", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rates", nargs="+", type=int, default=[128, 192])
@@ -138,7 +143,7 @@ if __name__ == "__main__":
         args.quanta,
         args.batch_size,
         args.capacity,
-        args.trajectories,
-        args.features,
+        args.source,
+        args.config,
     )
     write(args.output, result)

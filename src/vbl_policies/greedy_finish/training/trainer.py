@@ -12,8 +12,6 @@ from torch.nn.functional import cross_entropy
 
 from ..predictor.model import forecast, head
 from ..protocol import FEATURE
-from .features import cached_features
-from .labels import targets
 
 
 def train_head(kind, seed, training, selection, params, network):
@@ -63,29 +61,13 @@ def train_head(kind, seed, training, selection, params, network):
     return best, metrics
 
 
-def fit_hidden(folder, records, meta, encoder, batch_size, features=None):
-    if encoder.model_sha256 != meta["model_sha256"]:
-        raise ValueError("GreedyFinish base model changed since sampling")
-    train = records["train"]
-    valid = records["validation"]
-    rows = train + valid
-    ids = [r["sample_id"] for r in rows]
-    if len(ids) != len(set(ids)):
-        raise ValueError("training/validation overlap")
-    selection, replay = (set(meta["partition"][key]) for key in ("selection", "replay"))
-    if (
-        not selection
-        or not replay
-        or selection & replay
-        or selection | replay != {r["sample_id"] for r in valid}
-    ):
-        raise ValueError("invalid GreedyFinish validation split")
-
-    y = targets(rows, meta["hard_cap"], meta["interval"], meta["samples_per_question"])
-    x, cache = cached_features(features or folder, rows, meta, encoder, batch_size)
-    idx = [i for i, sid in enumerate(ids) if sid in selection]
-    training = x[: len(train)], y[: len(train)]
-    validation = x[idx], y[idx]
+def fit_tensors(folder, x, y, cache, meta):
+    """Only training and selection tensors enter the optimizer and model selection."""
+    n = meta["train_count"]
+    training = x[:n], y[:n]
+    validation = x[n:], y[n:]
+    if len(x) != n + len(meta["partition"]["selection"]) or len(y) != len(x):
+        raise ValueError("invalid training/selection counts")
     results = []
     best = {}
     spec = meta.get("fit", {})
@@ -121,6 +103,8 @@ def fit_hidden(folder, records, meta, encoder, batch_size, features=None):
         prior=training[1].double().mean(0).cumsum(0)[:-1].clamp_max(1).tolist(),
     )
     meta["validation"] = dict(
-        samples=len(idx), replay_samples=len(replay), **best["mlp"]["metrics"]
+        samples=len(x) - n,
+        replay_samples=len(meta["partition"]["replay"]),
+        **best["mlp"]["metrics"],
     )
     return best["mlp"]["model"], report

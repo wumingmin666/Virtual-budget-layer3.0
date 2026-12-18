@@ -12,7 +12,7 @@ def protocol(cfg):
     """Budgets, scheduling and the answer stage don't change the initial forecast."""
     return fingerprint(
         {
-            "task": cfg["task"],
+            "task": {k: cfg["task"].get(k) for k in ("template", "policy", "system_prompt")},
             "reasoning_sampling": cfg["workflow"]["reasoning_sampling"],
             "dtype": cfg["model"]["dtype"],
             "backend": cfg["model"]["backend"],

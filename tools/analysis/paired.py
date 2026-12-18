@@ -3,9 +3,9 @@ from typing import Any
 import numpy as np
 
 
-def paired_delta(delta):
-    # Resample whole 32-question batches, keeping all three seeds and both methods paired.
-    starts = np.arange(0, delta.shape[1], 32)
+def paired_delta(delta, batch_size):
+    # Resample entire batches, keeping seeds and both methods paired.
+    starts = np.arange(0, delta.shape[1], batch_size)
     sizes = np.diff(np.append(starts, delta.shape[1]))
     blocks = np.add.reduceat(delta.sum(0), starts, axis=0)
     rng = np.random.default_rng(20261215)

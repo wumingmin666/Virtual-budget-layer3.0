@@ -29,7 +29,7 @@
 ### 1.4 方法来源
 
 
-[LiveFinish](live_finish.md) 估计自然完成概率，与本方法共用滚动求解流程。两者各自采样、训练、加载预测头。[LiveGain](live_gain.md) 的价值定义还考虑立即作答和补答。本方法只在最终评估时统计补答。
+[LiveFinish](live_finish.md) 估计自然完成概率，与本方法共用滚动求解流程。两者读取同一份原始轨迹，各自准备特征、训练并加载预测头。[LiveGain](live_gain.md) 的价值定义还考虑立即作答和补答。本方法只在最终评估时统计补答。
 
 ## 2. 问题定义与优化目标
 
@@ -194,7 +194,9 @@ GSM8K 使用与其他方法一致的问题划分。训练 6,000 题，验证 700
 
 ### 5.2 轨迹采集与特征
 
-以种子 1304 为起点，逐题逐次指定独立种子。使用正式模板、温度 0.7、top_p 0.95、自然 EOS，单条最多 256 Token。用 `--engine vbl` 运行完整推理，保存实际输入、输出 IDs、种子、长度、EOS、答案状态、合规和正确标签。每条路径只采一次，不在中间状态分叉或试答。仅在推理结束后离线调用 [Answer Contract](../../src/vbl_tasks/contracts/numeric.py) 和[数值评分器](../../src/vbl_evaluation/scorers.py)。
+[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_correct/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
+
+公共采集根种子 1301，温度 0.7、top-p 0.95，自然 EOS，单条最多 256 Token。用保存的 Token IDs 解码自然输出。只对 EOS 样本调用 [Answer Contract](../../src/vbl_tasks/contracts/numeric.py)，仅对合规答案调用[数值评分器](../../src/vbl_evaluation/scorers.py)。合规性、条件正确性及解析状态按题目和采样种子对齐，存入 LiveCorrect 自己的 `derived` 目录。整个准备过程不发起补答。
 
 离线 Transformers 因果前向沿每条路径提取 $a=0,16,\ldots,240$ 且严格小于轨迹长度的位置。终态不作为下一轮样本。每条轨迹最多 16 个前缀。同题起点的 20 次后续结果分别参与损失。BF16 特征缓存按方法、来源版本和分区隔离，加载前校验摘要及尺寸。
 
@@ -279,7 +281,7 @@ PY
 | [工厂](../../src/vbl_policies/live_correct/factory.py)、[协议](../../src/vbl_policies/live_correct/protocol.py) | 校验模型、任务、自然评分规则和覆盖范围 |
 | [策略](../../src/vbl_policies/live_correct/policy.py)、[滚动调度](../../src/vbl_policies/common/rolling.py)、[背包](../../src/vbl_policies/common/optimization.py) | 组装方法默认值、申请观测、缓存数值结果、规划及授权 |
 | [网络](../../src/vbl_policies/live_correct/predictor/model.py)、[推断](../../src/vbl_policies/live_correct/predictor/inference.py) | 组合三类条件概率，加载私有权重 |
-| [采集](../../src/vbl_policies/live_correct/training/collection.py)、[特征](../../src/vbl_policies/live_correct/training/features.py)、[标签](../../src/vbl_policies/live_correct/training/labels.py)、[训练器](../../src/vbl_policies/live_correct/training/trainer.py) | 采样、构造监督、拟合、选模、报告校准 |
+| [私有准备](../../src/vbl_policies/live_correct/training/__init__.py)、[标签](../../src/vbl_policies/live_correct/training/labels.py)、[训练器](../../src/vbl_policies/live_correct/training/trainer.py) | 读取轨迹、构造监督、拟合、选模、报告校准 |
 | [离线回放](../../tools/policies/live_correct/replay.py) | 可选分析，仅使用预留题 |
 | [测试](../../tests/policies/test_live_correct.py) | 掩码、概率、选模、兼容性及调度验证 |
 
@@ -296,7 +298,8 @@ export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0
 export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
 export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
 py=.venv/bin/python
-lc=experiments/gsm8k/qwen2.5-1.5b-instruct/live_correct
+x=experiments/gsm8k/qwen2.5-1.5b-instruct
+lc="$x/live_correct"
 ```
 
 #### 小规模复现
@@ -306,7 +309,7 @@ lc=experiments/gsm8k/qwen2.5-1.5b-instruct/live_correct
 ```bash
 trial=$(mktemp -d /tmp/vbl-live-correct-XXXXXXXX) || exit 1
 root="$trial/artifacts"
-"$py" scripts/collect.py --config "$lc/collect.json" --engine vbl \
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl \
   --version trial --smoke 24 14 --artifact-root "$root"
 "$py" scripts/train.py --config "$lc/train.json" --source-version trial \
   --version checked --artifact-root "$root"
@@ -329,8 +332,8 @@ PY
 key=gsm8k/qwen2.5-1.5b-instruct/live_correct
 "$py" -m tools.policies.live_correct.replay \
   --model models/llm/Qwen2.5-1.5B-Instruct \
-  --predictor "$root/predictors/$key/checked" --source "$root/trajectories/$key/trial" \
-  --rates 128 192 --capacity 8 --quantum 16
+  --predictor "$root/predictors/$key/checked" --source "$root/trajectories/gsm8k/qwen2.5-1.5b-instruct/trial" \
+  --rates 128 192 --capacity 8 --quantum 16 --output "$trial/replay.json"
 ```
 
 #### 从头采集与训练
@@ -338,7 +341,8 @@ key=gsm8k/qwen2.5-1.5b-instruct/live_correct
 正式版本默认为 `study-1`。初次训练需未占用的版本目录。已有权重只做运行时可跳过采集和训练。默认实验还包含 RoundRobin 和 Fixed 两项对照。
 
 ```bash
-"$py" scripts/collect.py --config "$lc/collect.json" --engine vbl
+# 公共版本只采集一次，已有匹配版本时跳过下一行
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
 "$py" scripts/train.py --config "$lc/train.json"
 "$py" scripts/run.py --config "$lc/run.json" --formal --check
 "$py" scripts/run.py --config "$lc/run.json" --formal --record-level decision \

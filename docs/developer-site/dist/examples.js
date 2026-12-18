@@ -75,4 +75,66 @@ const experimentPlans = {
     ]
   }
 };
+const rawSampling = {
+  "experiment": "experiments/gsm8k/qwen2.5-1.5b-instruct",
+  "version": "raw-v1",
+  "splits": {
+    "train": 6000,
+    "validation": 700
+  },
+  "samples_per_question": 20,
+  "hard_cap": 256,
+  "seed": 1301,
+  "engine": "vbl",
+  "save_text": true,
+  "sampling": {
+    "temperature": 0.7,
+    "top_p": 0.95,
+    "ignore_eos": false
+  },
+  "methods": {
+    "greedy_finish": {
+      "name": "GreedyFinish",
+      "source": "raw-v1",
+      "version": "study-1",
+      "draws_per_question": 20,
+      "hard_cap": 256
+    },
+    "knapsack_finish": {
+      "name": "KnapsackFinish",
+      "source": "raw-v1",
+      "version": "study-1",
+      "draws_per_question": 20,
+      "hard_cap": 256
+    },
+    "greedy_gain": {
+      "name": "GreedyGain",
+      "source": "raw-v1",
+      "version": "study-1",
+      "draws_per_question": 20,
+      "hard_cap": 256
+    },
+    "live_finish": {
+      "name": "LiveFinish",
+      "source": "raw-v1",
+      "version": "study-1",
+      "draws_per_question": 20,
+      "hard_cap": 256
+    },
+    "live_correct": {
+      "name": "LiveCorrect",
+      "source": "raw-v1",
+      "version": "study-1",
+      "draws_per_question": 20,
+      "hard_cap": 256
+    },
+    "live_gain": {
+      "name": "LiveGain",
+      "source": "raw-v1",
+      "version": "study-1",
+      "draws_per_question": 20,
+      "hard_cap": 256
+    }
+  }
+};
 const firstPolicyCommand = "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 - <<'PY'\nfrom vbl import VBLRuntime\nfrom vbl.backends import FakeBackend\nfrom vbl.control import PolicyDecision\nfrom vbl_policies import PreparedPolicy\nfrom vbl_policies.common.scheduling import candidates, grants, positive, proposal\nfrom vbl_tasks import NumericTask, TaskInput\nfrom vbl_workflows import AnswerBudget, ReasoningWorkflow, ScriptedModelAdapter\n\n\nclass LeastSpent:\n    needs_prompt = False\n\n    def __init__(self, quantum=16):\n        self.quantum = positive(quantum, \"quantum\")\n\n    def prepare(self, batch):\n        return PreparedPolicy(LeastSpent(self.quantum), \"least_spent\")\n\n    def decide(self, context):\n        pool = context.snapshot\n        ids, slots = candidates(pool, 1)\n        if not ids or not slots or not pool.unallocated:\n            return PolicyDecision()\n        order = sorted(ids, key=lambda k: pool.queries[k].consumed)\n        ops = grants(pool, order, slots, self.quantum)\n        return proposal(context, ids, ops, ranking=order)\n\n\ndef run(factory, budget, a, b):\n    inputs = [TaskInput(k, {\"question\": k}) for k in (\"A\", \"B\")]\n    model = ScriptedModelAdapter({\"A\": \"?\" * a, \"B\": \"?\" * b}, {\"A\": \"1\", \"B\": \"2\"})\n    with VBLRuntime(FakeBackend()) as rt:\n        workflow = ReasoningWorkflow(\n            rt, model, NumericTask(), reasoning_policy_factory=factory,\n            answer_budget=AnswerBudget.guaranteed(16),\n        )\n        result = workflow.run(inputs, reasoning_budget=budget, reasoning_hard_cap=256)\n        rt.assert_invariants()\n        used = [p.reasoning.output_tokens for p in result.predictions]\n        assert sum(used) <= budget\n        print(result.reasoning.method_id, used, \"unused\", budget - sum(used))\n        return used\n\n\npolicy = LeastSpent()\nassert run(None, 256, 50, 300) == [50, 128]\nassert run(policy, 256, 50, 300) == [50, 206]\nassert run(policy, 37, 100, 100) == [21, 16]\nassert run(policy, 64, 5, 7) == [5, 7]\nPY";

@@ -1,4 +1,4 @@
-"""Offline paired comparisons on the frozen replay partition. No model generation."""
+"""Offline comparisons on held-out trajectories. Prepare private answers on demand."""
 
 import argparse
 import json
@@ -6,9 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 from random import Random
 
-from safetensors.torch import load_file
-
-from vbl_experiments.manifest import digest, read
+from vbl_experiments.manifest import read, write
 from vbl_policies.greedy_gain import allocate
 from vbl_policies.greedy_gain.predictor.checkpoint import load_head
 from vbl_policies.greedy_gain.predictor.model import forecast
@@ -80,26 +78,15 @@ def evaluate(rows, predictions, rate, w, size):
     return totals
 
 
-def replay(folder, source, features, rates):
+def replay(folder, source, rates, config=None):
     checkpoint = read(folder / "predictor.json")
     meta = checkpoint["metadata"]
     report = read(folder / "selection.json")
-    cache = features / report["cache"]
-    if (
-        report["main"]["selected"] != checkpoint["model"]
-        or digest(source / "source.json") != meta["source_sha256"]
-        or digest(source / "validation.jsonl") != meta["source_hashes"]["validation"]
-        or digest(cache) != report["cache_sha256"]
-    ):
-        raise ValueError("replay artifact mismatch")
-    with (source / "validation.jsonl").open() as stream:
-        valid = list(map(json.loads, stream))
-    held = set(meta["partition"]["replay"])
-    idx = [i for i, r in enumerate(valid) if r["sample_id"] in held]
-    rows = [valid[i] for i in idx]
-    if len(rows) != len(held) or not rows:
-        raise ValueError("incomplete replay split")
-    states = load_file(cache)["states"][meta["train_count"] :][idx]
+    from tools.policies.shared_replay import held_out
+
+    if report["main"]["selected"] != checkpoint["model"]:
+        raise ValueError("checkpoint and selection disagree")
+    rows, states = held_out(folder, source, "greedy_gain", config=config)
     ids = [r["sample_id"] for r in rows]
     forecasts = {"train_mean": dict.fromkeys(ids, report["train_mean"])}
     w = meta["interval"]
@@ -121,8 +108,14 @@ def replay(folder, source, features, rates):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("predictor", "source", "features"):
-        parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--predictor", type=Path, required=True)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--rates", type=int, nargs="+", default=[128, 192])
     args = parser.parse_args()
-    print(json.dumps(replay(args.predictor, args.source, args.features, args.rates), indent=2))
+    report = replay(args.predictor, args.source, args.rates, args.config)
+    if args.output:
+        write(args.output, report)
+    else:
+        print(json.dumps(report, indent=2))

@@ -11,16 +11,12 @@ from vbl.control import Runner
 from vbl.errors import CapabilityError
 from vbl.models import LAST_HIDDEN, FeatureBatch, FeatureSpec
 from vbl_datasets import GSM8KAdapter
-from vbl_evaluation import NumericScorer
 from vbl_policies import Member, PolicyBatch, build_factory
 from vbl_policies.live_correct import LiveCorrectPolicy, LiveCorrectPredictor, prepare_options
 from vbl_policies.live_correct.protocol import protocol
-from vbl_policies.live_correct.training.collection import sample_batch
-from vbl_tasks import NumericTask
-from vbl_workflows import ReasoningWorkflow, ScriptedModelAdapter
 
 
-def test_collection_masks_format_errors_truncation_and_eos_at_cap(tmp_path):
+def test_natural_labels_mask_format_errors_truncation_and_eos_at_cap(tmp_path, saved_draws):
     path = tmp_path / "train.jsonl"
     path.write_text(
         "".join(json.dumps(dict(id=k, question=k, answer="#### 4")) + "\n" for k in "abcd")
@@ -28,16 +24,7 @@ def test_collection_masks_format_errors_truncation_and_eos_at_cap(tmp_path):
     batch = next(GSM8KAdapter(path, split="train").iter_batches(4))
     # The last trajectory already has a boxed answer, but is still open at the cap.
     scripts = dict(a="?" * 7 + r"\boxed{4}", b=r"\boxed{5}", c="4", d=r"\boxed{4}" + "!" * 15)
-    with VBLRuntime(FakeBackend()) as rt:
-        flow = ReasoningWorkflow(rt, ScriptedModelAdapter(scripts), NumericTask())
-        records = sample_batch(flow, batch, NumericScorer(), 16, 12, 2)
-        assert not rt._pools
-    assert [[d["seed"] for d in r["draws"]] for r in records] == [
-        [12, 16],
-        [13, 17],
-        [14, 18],
-        [15, 19],
-    ]
+    records = saved_draws(batch, scripts)
     draws = [r["draws"][0] for r in records]
     assert draws[0]["length"] == 16 and draws[-1]["length"] == 16
     assert [(d["eos"], d["natural_valid"], d["natural_correct"]) for d in draws] == [

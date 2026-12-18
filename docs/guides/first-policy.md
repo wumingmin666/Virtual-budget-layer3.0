@@ -139,8 +139,8 @@ least_spent [5, 7] unused 52
 
 1. **分包**　把类放到 `src/vbl_policies/least_spent/policy.py`，在包内暴露工厂。测试驱动改成 `tests/policies/` 下的断言。先补零预算、个人上限、冲突重试和批次隔离测试。
 2. **注册**　在 [registry.py](../../src/vbl_policies/registry.py) 的 METHODS 添加免训练 ID，明确分发并拒绝权重。在 `configs/policies/least_spent.json` 写入 `{"method_id":"least_spent","quantum":16}`。上面的直接注入示例无需这一步。
-3. **学习型扩展**　学习型 ID 加入 LEARNED，提供 load、prepare_options 和方法私有的 training 包。参考 [LiveGain 训练入口](../../src/vbl_policies/live_gain/training/__init__.py) 实现 collection_spec、collect_samples、fit，配置放在 `configs/predictors/<id>/<model>.json`。免训练方法跳过。
-4. **实验**　在 `experiments/<dataset>/<model>/<id>/` 引用公共 base。免训练方法只需运行配置，学习型另加采集和训练配置。按[实验指南](experiments.md)使用公共脚本。开发验收先明确指定独立开发数据，默认使用开发集，`--limit` 可限制数量。正式测试须显式指定 `--formal`，且不能截断。
+3. **学习型扩展**　学习型 ID 加入 LEARNED，提供 load、prepare_options 和方法私有的 training 包。参考 [LiveGain 训练入口](../../src/vbl_policies/live_gain/training/__init__.py) 实现 `preparation_spec`、`prepare`、`fit_prepared`，配置放在 `configs/predictors/<id>/<model>.json`。免训练方法跳过。
+4. **实验**　在 `experiments/<dataset>/<model>/<id>/` 引用公共 base。免训练方法只需运行配置，学习型另加 `train.json`，用 `trajectory_version` 指向[公共采集版本](shared-trajectories.md)。按[实验指南](experiments.md)使用公共脚本。开发验收先明确指定独立开发数据，默认使用开发集，`--limit` 可限制数量。正式测试须显式指定 `--formal`，且不能截断。
 5. **交付**　按 [GreedyFinish](../policies/greedy_finish.md) 的章节撰写方法说明并更新[方法索引](../policies/README.md)。记录参数、适用模型、实耗、失败案例和验证范围。试训放项目外临时目录，汇报后清理。
 
 在安装开发依赖的环境中运行以下检查，随后按[公平对比规范](algorithm-development.md)执行完整回归和真实后端验收。

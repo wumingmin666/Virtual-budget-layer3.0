@@ -1,46 +1,42 @@
-from ...common.eos_collection import partition
 from ..protocol import FEATURE, protocol
-from .collection import collect_samples
 
-__all__ = ["collect_samples", "collection_spec", "fit"]
+__all__ = ["protocol", "fit_prepared", "preparation_spec", "prepare"]
 
 
-def collection_spec(cfg, params, index):
+def preparation_spec(cfg, params):
     f = cfg["workflow"]
     if (
         params["feature"] != FEATURE
         or f["reasoning_sampling"]["ignore_eos"]
         or f["answer_sampling"]["temperature"] != 0
         or f["answer_budget"]["mode"] != "guaranteed"
-        or params["hard_cap"] < params["interval"] * 3
+        or params["data"]["hard_cap"] < params["interval"] * 3
     ):
         raise ValueError("incompatible feature, grid or sampling protocol")
     return dict(
         representation="last_hidden_state",
-        samples_per_question=params["samples_per_question"],
-        partition=partition(index),
         forecast_protocol=protocol(cfg),
         answer_cap=f["answer_budget"]["max_tokens"],
-        seed_stride=cfg["batch_size"],
     )
 
 
-def fit(target, records, meta, cfg, params, model_dir, index, features):
+def prepare(view, context, params):
+    from ...common.answer_data import label_endpoints
+    from ...common.initial_data import initial_states
+    from ...common.training_rows import token_rows
     from .encoder import PromptEncoder
-    from .trainer import fit_hidden
+    from .labels import outcomes
 
-    if meta["seed"] != params["seed"]:
-        raise ValueError("GreedyGain collection seed changed")
-    offset = meta["seed"]
-    stride = meta["seed_stride"]
-    for rows in records.values():
-        for start in range(0, len(rows), stride):
-            batch = rows[start : start + stride]
-            for i, row in enumerate(batch):
-                for j, draw in enumerate(row["draws"]):
-                    if draw["seed"] != offset + i + j * len(batch):
-                        raise ValueError("GreedyGain draw seed mismatch")
-            offset += len(batch) * meta["samples_per_question"]
+    rows = list(token_rows(view))
+    label_endpoints(rows, context)
+    observed = outcomes(rows, context.meta)
+    x, cache = initial_states(rows, context, PromptEncoder, FEATURE)
+    return x.float(), observed, cache
+
+
+def fit_prepared(target, prepared, meta, params):
+    from .trainer import fit_observed
+
     meta["fit"] = params
-    encoder = PromptEncoder(model_dir, meta["model_sha256"])
-    return fit_hidden(target, records, meta, encoder, cfg["batch_size"], features)
+    x, observed, cache = prepared
+    return fit_observed(target, x, observed, cache, meta, meta["train_count"])

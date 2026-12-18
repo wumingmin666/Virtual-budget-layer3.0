@@ -6,7 +6,7 @@ import json
 
 def protocol(cfg):
     fields = [
-        cfg["task"],
+        {k: cfg["task"].get(k) for k in ("template", "policy", "system_prompt")},
         cfg["workflow"]["reasoning_sampling"],
         cfg["model"]["dtype"],
         cfg["model"]["backend"],

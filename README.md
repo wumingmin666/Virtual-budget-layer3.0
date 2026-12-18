@@ -104,6 +104,7 @@ PYTHONPATH=src python3 examples/12_rescore.py results/demo-math --strict --outpu
 | 手动控制、Fixed、事件、资源释放 | [使用指南](docs/guides/runtime.md) |
 | 查参数、结果与异常 | [API 参考](docs/api/reference.md) |
 | 了解八种预算分配方法及架构 | [方法目录](docs/policies/README.md) · [动态策略架构](docs/architecture/policies.md) |
+| 采集一次并训练六种方法 | [共享轨迹指南](docs/guides/shared-trajectories.md) · [只读检查示例](examples/14_shared_trajectories.py) |
 | 训练独立预测器、切换策略并汇总结果 | [操作指南](docs/guides/dynamic.md) |
 | 使用固定分配或开发自己的调度策略 | [Fixed 方法说明](docs/policies/fixed.md) · [Policy 开发](docs/guides/policy.md) |
 | 安装 GPU 依赖、准备 vLLM、开发后端 | [Backend 指南](docs/guides/backend.md) |

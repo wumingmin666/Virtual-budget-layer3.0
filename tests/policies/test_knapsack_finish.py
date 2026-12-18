@@ -104,10 +104,10 @@ def test_legacy_and_foreign_checkpoints_rejected(tmp_path, owner):
         build_factory("knapsack_finish", checkpoint=path)
 
 
-def test_private_fit_brier_reload_and_replay_isolation(tmp_path):
+def test_private_fit_brier_reload_and_replay_isolation(tmp_path, fit_initial):
     torch = pytest.importorskip("torch")
     pytest.importorskip("safetensors")
-    from vbl_policies.knapsack_finish.training.trainer import conditional_metrics, fit_hidden
+    from vbl_policies.knapsack_finish.training.trainer import conditional_metrics
 
     class Encoder:
         model_sha256 = "base"
@@ -138,14 +138,14 @@ def test_private_fit_brier_reload_and_replay_isolation(tmp_path):
         partition=dict(selection=["2"], replay=["3"]),
         fit={"training": {"epochs": 3}},
     )
-    model, report = fit_hidden(tmp_path, records, meta, Encoder(), 2)
+    model, report = fit_initial(records, meta, Encoder(), 2)
     assert model["owner"] == "knapsack_finish"
     assert len(report["candidates"]) == 3
     assert meta["validation"]["brier"] == min(m["brier"] for m in report["candidates"])
     assert len(report["conditional"]) == 9
     assert all(m["evaluated"] == 1 for m in report["conditional"])
     rows[-1]["draws"][1]["eos"] = True
-    assert fit_hidden(tmp_path, records, meta, Encoder(), 2)[0] == model
+    assert fit_initial(records, meta, Encoder(), 2)[0] == model
     path = tmp_path / "predictor.json"
     path.write_text(json.dumps(dict(metadata=meta, model=model)))
     factory = build_factory("knapsack_finish", checkpoint=path, model_sha256="base")

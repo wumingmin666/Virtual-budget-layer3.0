@@ -1,10 +1,6 @@
 {
   "reasoning_hard_cap": 256,
-  "reasoning_sampling": {
-    "temperature": 0.7,
-    "top_p": 0.95,
-    "ignore_eos": false
-  },
+  "reasoning_sampling": "reasoning",
   "answer_budget": {
     "mode": "guaranteed",
     "max_tokens": 16

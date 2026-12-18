@@ -59,3 +59,38 @@
 .allocation span:first-of-type{background:var(--tint);color:var(--orange)}
 .allocation span:nth-of-type(2){background:var(--soft)}
 @media(max-width:560px){.allocation b{width:100%}}
+
+/* One raw version feeds independent method preparation. */
+.raw-map{padding:22px;background:radial-gradient(var(--dots) .7px,transparent .9px) 0 0/14px 14px,var(--wash)}
+.raw-source{display:grid;justify-items:center;max-width:440px;margin:auto;background:var(--paper);border:1px solid var(--stroke);border-radius:12px;padding:14px}
+.raw-source b{color:var(--orange);font-size:.94rem}
+.raw-source span{font-size:1.13rem;font-weight:620;margin:4px 0}
+.raw-source small{color:var(--body);font-size:.88rem;text-align:center}
+#raw-methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;position:relative;margin:36px auto 22px}
+#raw-methods:before{content:"";position:absolute;height:18px;bottom:100%;left:16.67%;right:16.67%;border:1px solid var(--second);border-bottom:0;border-radius:8px 8px 0 0}
+#raw-methods:after{content:"";height:36px;position:absolute;bottom:100%;left:50%;border-left:1px solid var(--second)}
+#raw-methods button{font-size:.93rem;background:var(--paper);font-weight:580;border:1px solid var(--stroke);border-radius:8px;padding:10px 0}
+#raw-methods button:hover,#raw-methods [aria-pressed=true]{border-color:var(--accent);background:var(--tint);color:var(--orange)}
+#raw-private{background:var(--paper);border:1px solid var(--line);padding:18px;border-radius:12px;overflow-wrap:anywhere}
+#raw-private .obs-flow{margin:14px 0;font-size:.93rem}
+#raw-private p{margin:7px 0;font-size:.95rem}
+#raw-private a{display:block;margin-top:12px}
+.raw-lab label{display:flex;justify-content:space-between;font-weight:550}
+.raw-lab output{color:var(--orange);font-variant-numeric:tabular-nums}
+.raw-lab input{width:100%;accent-color:var(--accent);margin:8px 0 16px;height:22px}
+#raw-bars{border-block:1px solid var(--line);padding:8px 0;margin-bottom:14px}
+#raw-bars>div{display:grid;align-items:center;grid-template-columns:72px 1fr 72px;gap:8px;font-size:.9rem;line-height:2.6;font-variant-numeric:tabular-nums}
+#raw-bars strong{text-align:right}
+.raw-track{height:12px;position:relative;background:var(--wash);border-radius:3px}
+.raw-track i,.raw-track b{position:absolute;left:0;height:100%;background:var(--stroke);border-radius:3px}
+.raw-track b{background:var(--accent)}
+@media(prefers-reduced-motion:no-preference){.raw-track b{transition:width .14s ease-out}}
+@media(max-width:600px){
+  .raw-map{padding:12px}
+  .raw-source span{font-size:1rem}
+  #raw-methods{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #raw-methods:before{left:25%;right:25%}
+  #raw-methods:after{height:18px;bottom:calc(100% + 18px)}
+  #raw-methods button{font-size:.87rem}
+  #raw-private{padding:12px}
+}

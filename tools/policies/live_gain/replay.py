@@ -1,4 +1,4 @@
-"""Compare frozen allocations on the held-out trajectories. No online dependencies."""
+"""Compare frozen allocations on the held-out trajectories. Prepare held-out labels on demand."""
 
 from __future__ import annotations
 
@@ -6,14 +6,12 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import torch
 from safetensors.torch import load
 
-from vbl_experiments.manifest import digest, fingerprint, model_files, read
+from vbl_experiments.manifest import digest, read, write
 from vbl_policies.common.optimization import knapsack, rank_plan
-from vbl_policies.common.prefix_states import extract_groups
 from vbl_policies.live_gain import LiveGainPredictor
 from vbl_policies.live_gain.training.labels import annotate
 
@@ -103,56 +101,31 @@ def simulate(draws, forecasts, cap, step, rate, capacity, quantum, mode="rolling
     return result
 
 
-def age_baseline(source, cap, step):
-    """Compute training means at the same prefix length, with no hidden states."""
-    sums = Counter()
-    counts = Counter()
-    with (source / "train.jsonl").open() as stream:
-        for row in map(json.loads, stream):
-            for draw in row["draws"]:
-                for j in range((draw["length"] + step - 1) // step):
-                    counts[j] += 1
-                    for k, y in enumerate(draw["success"][j:]):
-                        sums[j, k] += y
-    return [
-        [sums[j, k] / counts[j] for k in range(cap // step - j + 1)] if counts[j] else None
-        for j in range(cap // step)
-    ]
-
-
 @torch.inference_mode()
-def replay(predictor, source, model, rates, capacity, quantum, batch_size):
+def replay(predictor, source, model, rates, capacity, quantum, batch_size, config=None):
     path = predictor / "predictor.json"
     meta = read(path)["metadata"]
-    net = LiveGainPredictor(path, fingerprint(model_files(model)))
-    if digest(source / "source.json") != meta["source_sha256"] or any(
-        digest(source / (key + ".jsonl")) != meta["source_hashes"][key]
-        for key in ("train", "validation")
-    ):
-        raise ValueError("wrong replay trajectories")
-    ids = set(meta["partition"]["replay"])
-    with (source / "validation.jsonl").open() as stream:
-        rows = [row for row in map(json.loads, stream) if row["sample_id"] in ids]
-    if not ids or len(rows) != len(ids) or ids.intersection(meta["partition"]["selection"]):
-        raise ValueError("wrong replay split")
-    cap, step = net.cap, net.interval
-    with TemporaryDirectory(prefix="vbl-live-gain-replay-") as temp:
-        features = extract_groups({"replay": rows}, meta, model, Path(temp), batch_size)["replay"]
-        data = annotate(features, rows, meta)
-        starts = (data.age == 0).nonzero().flatten().tolist()
+    from tools.policies.shared_replay import held_out
 
-        def predictions():
-            values = [row for x in data.states.split(1024) for row in net.predict(x)]
-            return [values[a:b] for a, b in zip(starts, starts[1:] + [len(values)], strict=True)]
+    with torch.inference_mode(False):
+        rows, features = held_out(predictor, source, "live_gain", model, config)
+    net = LiveGainPredictor(path, meta["model_sha256"])
+    step, cap = net.interval, net.cap
+    data = annotate(features, rows, meta)
+    starts = (data.age == 0).nonzero().flatten().tolist()
 
-        main = predictions()
-        weights = predictor / "bce_only/head.safetensors"
-        if digest(weights) != read(predictor / "selection.json")["bce_only"]["sha256"]:
-            raise ValueError("BCE control weights changed")
-        net.model.load_state_dict(load(weights.read_bytes()))
-        control = predictions()
+    def predictions():
+        values = [row for x in data.states.split(1024) for row in net.predict(x)]
+        return [values[a:b] for a, b in zip(starts, starts[1:] + [len(values)], strict=True)]
 
-    baselines = age_baseline(source, cap, step)
+    main = predictions()
+    weights = predictor / "bce_only/head.safetensors"
+    if digest(weights) != read(predictor / "selection.json")["bce_only"]["sha256"]:
+        raise ValueError("BCE control weights changed")
+    net.model.load_state_dict(load(weights.read_bytes()))
+    control = predictions()
+
+    baselines = read(predictor / "selection.json")["age_baseline"]
     choices = {
         "fixed": (main, "fixed"),
         "initial": (main, "initial"),
@@ -196,10 +169,19 @@ def replay(predictor, source, model, rates, capacity, quantum, batch_size):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("predictor", "source", "model"):
-        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--predictor", type=Path, required=True)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--model", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--rates", nargs="+", type=int, default=[128, 192])
     parser.add_argument("--capacity", type=int, default=8)
     parser.add_argument("--quantum", type=int, default=16)
     parser.add_argument("--batch-size", type=int, default=32)
-    print(json.dumps(replay(**vars(parser.parse_args())), indent=2))
+    args = vars(parser.parse_args())
+    output = args.pop("output")
+    report = replay(**args)
+    if output:
+        write(output, report)
+    else:
+        print(json.dumps(report, indent=2))

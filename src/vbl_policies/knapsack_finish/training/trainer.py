@@ -12,8 +12,6 @@ from torch.nn.functional import cross_entropy
 
 from ..predictor.model import forecast, head
 from ..protocol import FEATURE
-from .features import cached_features
-from .labels import targets
 
 
 def conditional_metrics(predicted, observed, interval, draws):
@@ -90,31 +88,16 @@ def train_head(seed, training, selection, params, network):
     return best, metrics
 
 
-def fit_hidden(folder, records, meta, encoder, batch_size, features=None):
-    if meta["method_id"] != "knapsack_finish":
-        raise ValueError("wrong training owner")
-    if encoder.model_sha256 != meta["model_sha256"]:
-        raise ValueError("KnapsackFinish base model changed since sampling")
-    train = records["train"]
-    valid = records["validation"]
-    rows = train + valid
-    ids = [r["sample_id"] for r in rows]
-    if len(ids) != len(set(ids)):
-        raise ValueError("training/validation overlap")
-    selection, replay = (set(meta["partition"][key]) for key in ("selection", "replay"))
+def fit_tensors(folder, x, y, cache, meta):
+    n = meta["train_count"]
     if (
-        not selection
-        or not replay
-        or selection & replay
-        or selection | replay != {r["sample_id"] for r in valid}
+        meta["method_id"] != "knapsack_finish"
+        or len(x) != n + len(meta["partition"]["selection"])
+        or len(y) != len(x)
     ):
-        raise ValueError("invalid KnapsackFinish validation split")
-
-    y = targets(rows, meta["hard_cap"], meta["interval"], meta["samples_per_question"])
-    x, cache = cached_features(features or folder, rows, meta, encoder, batch_size)
-    idx = [i for i, sid in enumerate(ids) if sid in selection]
-    training = x[: len(train)], y[: len(train)]
-    validation = x[idx], y[idx]
+        raise ValueError("invalid KnapsackFinish owner or partition")
+    training = x[:n], y[:n]
+    validation = x[n:], y[n:]
     results = []
     best = None
     spec = meta.get("fit", {})
@@ -157,5 +140,7 @@ def fit_hidden(folder, records, meta, encoder, batch_size, features=None):
             meta["samples_per_question"],
         ),
     )
-    meta["validation"] = dict(samples=len(idx), replay_samples=len(replay), **metrics)
+    meta["validation"] = dict(
+        samples=len(x) - n, replay_samples=len(meta["partition"]["replay"]), **metrics
+    )
     return model, report

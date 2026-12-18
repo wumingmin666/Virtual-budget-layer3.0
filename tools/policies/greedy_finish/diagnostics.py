@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 
 import numpy as np
-from safetensors.torch import load_file
 
 from tools.analysis.paired import paired_delta
+from tools.policies.greedy_finish.replay import shared_rows
 from tools.policies.greedy_finish.scheduling import summarize_schedule
 from vbl_experiments.manifest import digest, read, write
 from vbl_policies.greedy_finish.predictor.checkpoint import load_head
@@ -22,28 +22,32 @@ SEEDS = (0, 1, 2)
 RATES = (128, 192)
 
 
-def validate_samples(folder):
+def validate_samples(folder, source=None, config=None):
     meta = read(folder / "predictor.json")["metadata"]
     held_out = set(meta["partition"]["replay"])
     selected = set(meta["partition"]["selection"])
-    if (len(held_out), len(selected)) != (300, 400) or held_out & selected or meta["smoke"]:
+    if (
+        not held_out
+        or not selected
+        or held_out & selected
+        or len(held_out) + len(selected) != meta["validation_count"]
+    ):
         raise ValueError("invalid split")
-    data = {}
-    for key in ("train", "validation"):
-        path = folder / f"{key}.jsonl"
-        if digest(path) != meta["source_hashes"][key]:
-            raise ValueError("changed trajectories")
-        with path.open() as f:
-            data[key] = list(map(json.loads, f))
+    data, replay_rows, x = shared_rows(folder, meta, source, config, include_train=True)
     train_ids = set(r["sample_id"] for r in data["train"])
     valid_ids = set(r["sample_id"] for r in data["validation"])
-    if len(train_ids) != 6000 or train_ids & valid_ids or selected | held_out != valid_ids:
+    if (
+        len(train_ids) != meta["train_count"]
+        or train_ids & valid_ids
+        or selected | held_out != valid_ids
+    ):
         raise ValueError("unexpected question sets")
     rows = data["train"] + data["validation"]
     if (
-        len(rows) != 6700
-        or len({s["seed"] for r in rows for s in r["draws"]}) != 134000
-        or any(len(r["draws"]) != 20 for r in rows)
+        len(rows) != meta["train_count"] + meta["validation_count"]
+        or len({s["seed"] for r in rows for s in r["draws"]})
+        != len(rows) * meta["samples_per_question"]
+        or any(len(r["draws"]) != meta["samples_per_question"] for r in rows)
     ):
         raise ValueError("unexpected sampling")
     splits = dict(train=train_ids, selection=selected, replay=held_out)
@@ -55,20 +59,19 @@ def validate_samples(folder):
             draws=len(obs),
             tokens=sum(s["length"] for s in obs),
             eos=sum(s["eos"] for s in obs),
-            eos_at_cap=sum(s["eos"] and s["length"] == 256 for s in obs),
+            eos_at_cap=sum(s["eos"] and s["length"] == meta["hard_cap"] for s in obs),
         )
     report = read(folder / "selection.json")
-    cache = folder / report["cache"]
-    if digest(cache) != report["cache_sha256"]:
-        raise ValueError("changed features")
-    indices = [i for i, r in enumerate(rows) if r["sample_id"] in held_out]
-    x = load_file(cache)["states"][indices]
-    y = targets([rows[i] for i in indices], 256, 16, 20).double().numpy()
+    y = (
+        targets(replay_rows, meta["hard_cap"], meta["interval"], meta["samples_per_question"])
+        .double()
+        .numpy()
+    )
     observed = np.cumsum(y, axis=1)[:, :-1].clip(0, 1)
     calibration = {"observed": observed.mean(0).tolist()}
     forecasts = {"prior": np.tile(report["prior"], (len(x), 1))}
     for name, model in report["selected"].items():
-        forecasts[name] = forecast(load_head(folder, model, 17), x).numpy()
+        forecasts[name] = forecast(load_head(folder, model, y.shape[1]), x).numpy()
     for name, p in forecasts.items():
         brier = observed * (1 - p) ** 2 + (1 - observed) * p**2
         calibration[name] = dict(
@@ -80,7 +83,7 @@ def validate_samples(folder):
     return dict(splits=counts, calibration=calibration)
 
 
-def replay_results(root, checkpoint):
+def replay_results(root, checkpoint, draws, questions):
     results = []
     for capacity, quanta in [(32, [8, 16, 32]), (2, [16])]:
         for rate in RATES:
@@ -88,8 +91,8 @@ def replay_results(root, checkpoint):
                 body = read(root / f"replay-{capacity}-{rate}-{q}.json")
                 if (
                     body["checkpoint"] != checkpoint
-                    or body["questions"] != 300
-                    or body["draws"] != 20
+                    or body["questions"] != questions
+                    or body["draws"] != draws
                     or body["batch_size"] != 32
                     or body["capacity"] != capacity
                 ):
@@ -101,8 +104,8 @@ def replay_results(root, checkpoint):
                     if (
                         cell["rate"] != rate
                         or cell["quantum"] != (None if name == "fixed" else q)
-                        or len(cell["per_draw"]) != 20
-                        or cell["tokens"] > rate * 6000
+                        or len(cell["per_draw"]) != draws
+                        or cell["tokens"] > rate * draws * questions
                     ):
                         raise ValueError("mismatched replay cell")
                     for field in ("tokens", "natural_eos"):
@@ -122,7 +125,7 @@ def replay_results(root, checkpoint):
     return results
 
 
-def cell_outcomes(folder):
+def cell_outcomes(folder, questions, batch_size):
     with (
         (folder / "predictions.jsonl").open() as pred,
         (folder / "evaluation/scores.jsonl").open() as f,
@@ -146,10 +149,10 @@ def cell_outcomes(folder):
                 ]
             )
     if (
-        len(set(keys)) != 1319
-        or len(keys) != 1319
-        or len(set(batches)) != 42
-        or any(len(set(batches[i : i + 32])) != 1 for i in range(0, len(keys), 32))
+        len(set(keys)) != questions
+        or len(keys) != questions
+        or len(set(batches)) != (questions + batch_size - 1) // batch_size
+        or any(len(set(batches[i : i + batch_size])) != 1 for i in range(0, len(keys), batch_size))
     ):
         raise ValueError("unexpected test batching")
     return keys, np.asarray(observations, dtype=np.int64)
@@ -161,9 +164,15 @@ def scheduling_results(root):
 
 def paired_results(root, checkpoint):
     report = read(root / "run/report/summary.json")
+    manifest = read(root / "run/manifest.json")
+    cfg = manifest["setting"]
+    questions, batch_size = cfg["dataset"]["samples"], cfg["batch_size"]
     if (
         report["status"] != "complete"
-        or len(report["runs"]) != 18
+        or manifest["layout"] != "runs"
+        or cfg["dataset"]["split"] != "test"
+        or report["setting_sha256"] != manifest["setting_sha256"]
+        or len(report["runs"]) != len(RATES) * len(SEEDS) * (1 + len(CONTROLS))
         or report["limit"] is not None
         or report["methods"][TREATMENT]["checkpoint"] != checkpoint
     ):
@@ -175,7 +184,9 @@ def paired_results(root, checkpoint):
         for name in (*CONTROLS, TREATMENT):
             cells = []
             for seed in SEEDS:
-                keys, data = cell_outcomes(root / f"run/{name}/budget-{rate}/seed-{seed}")
+                keys, data = cell_outcomes(
+                    root / f"run/runs/{name}/budget-{rate}/seed-{seed}", questions, batch_size
+                )
                 if ordered is not None and keys != ordered:
                     raise ValueError("question ordering mismatch")
                 ordered = keys
@@ -184,7 +195,9 @@ def paired_results(root, checkpoint):
             for j, field in enumerate(("natural_eos", "correct", "reasoning_tokens", "forced")):
                 if int(matrix[:, :, j].sum()) != report["groups"][str(rate)][name][field]:
                     raise ValueError(f"bad aggregate {rate} {name} {field}")
-        outputs[str(rate)] = {k: paired_delta(matrices[TREATMENT] - matrices[k]) for k in CONTROLS}
+        outputs[str(rate)] = {
+            k: paired_delta(matrices[TREATMENT] - matrices[k], batch_size) for k in CONTROLS
+        }
         outputs[str(rate)]["eos_missing_answer"] = int(matrices[TREATMENT][:, :, 4].sum())
     return outputs
 
@@ -194,13 +207,26 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--training-only", action="store_true")
+    parser.add_argument("--predictor", type=Path, required=True)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--config", type=Path)
     args = parser.parse_args()
-    model_dir = args.root / "training" / TREATMENT
+    model_dir = args.predictor
     checkpoint = digest(model_dir / "predictor.json")
-    result = dict(checkpoint=checkpoint, training=validate_samples(model_dir))
+    result = dict(
+        checkpoint=checkpoint, training=validate_samples(model_dir, args.source, args.config)
+    )
     if not args.training_only:
+        meta = read(model_dir / "predictor.json")["metadata"]
+        if meta["smoke"]:
+            raise ValueError("use --training-only for smoke diagnostics")
         result.update(
-            replay=replay_results(args.root, checkpoint),
+            replay=replay_results(
+                args.root,
+                checkpoint,
+                meta["samples_per_question"],
+                len(meta["partition"]["replay"]),
+            ),
             paired=paired_results(args.root, checkpoint),
             scheduling=scheduling_results(args.root),
         )

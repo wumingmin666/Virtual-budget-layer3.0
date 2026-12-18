@@ -1,1 +1,1 @@
-"""Offline collection and fitting only."""
+"""Method-private data preparation, fitting and predictor publication."""

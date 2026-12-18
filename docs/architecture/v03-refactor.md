@@ -32,13 +32,15 @@ vbl-runtime-v03/
 │   ├── paths.example.json           # 可提交的资源根目录示例
 │   ├── paths.local.json             # 本机覆盖，忽略提交
 │   ├── datasets/  models/  backends/
-│   ├── tasks/  workflows/  evaluation/
+│   ├── tasks/  sampling/  workflows/  evaluation/
 │   └── policies/  predictors/
 ├── experiments/                     # 研究方案，只存配置和说明
 │   └── gsm8k/qwen2.5-1.5b-instruct/
 │       ├── base.json                # 数据、模型、任务、采样和对照条件
+│       ├── collect.json             # 共用原始轨迹
+│       ├── main.json                # 八种方法对照
 │       ├── fixed/run.json
-│       ├── greedy_finish/           # collect.json、train.json、run.json
+│       ├── greedy_finish/           # train.json、run.json
 │       ├── knapsack_finish/  greedy_gain/
 │       └── live_finish/  live_correct/  live_gain/
 ├── scripts/                         # collect.py、train.py、run.py、evaluate.py
@@ -118,7 +120,7 @@ flowchart TD
 | LiveCorrect | `live_correct` | `LiveCorrectPolicy` |
 | LiveGain | `live_gain` | `LiveGainPolicy` |
 
-`vbl_policies/registry.py` 按正式 ID 延迟加载所选方法。推理入口提供构建 Factory 的能力，训练入口按需提供采集与拟合能力。Fixed、RoundRobin 无 Predictor，不接受多余的权重参数。训练种子显式记录，避免更改注册顺序改变实验。保留手动控制、直接传 Policy 及批次 Factory 三种接入方式。
+`vbl_policies/registry.py` 按正式 ID 延迟加载所选方法。推理入口提供构建 Factory 的能力，训练入口提供私有准备和拟合能力。Fixed、RoundRobin 无 Predictor，不接受多余的权重参数。训练种子显式记录，避免更改注册顺序改变实验。保留手动控制、直接传 Policy 及批次 Factory 三种接入方式。
 
 - **运行级**。Experiment 为各方法传入已解析的模型信息、推理协议、策略参数和可选权重入口。方法负责校验并构建 Factory，可跨兼容批次复用模型。检查失败应在首次生成前报告字段和原因。
 - **批次级**。Workflow 根据 `needs_prompt` 传入实际渲染的 Token IDs。`prepare(PolicyBatch)` 返回 `PreparedPolicy`，携带批次策略、可选的固定配额、前缀需求与预测计数。每批重新绑定 Query ID 并初始化调度状态。
@@ -130,7 +132,7 @@ Fixed 在注册顺序上均分总额并依次分配余数，或使用显式逐�
 
 [单模型观测](single-model-hidden-state.md)的通用协议在 `vbl/models/features.py`，读取入口在 `vbl/runtime.py`。后端保存待采样向量，Runner 管理临时视图，Workflow 归档配额与实际消耗。预测目标、网络、标签、训练和决策由所属方法决定。
 
-三个初始预测方法通过 `common/initial.py` 校验首轮观测，在线使用后端向量，各自的 `training/encoder.py` 仅用于离线训练与特征对照。三种 Live 方法在 `common/rolling.py` 中申请单模型观测和求解，`common/prefix_states.py` 与 `common/prefix_fit.py` 分别提供离线前缀提取和候选优化循环。各自的 `predictor/` 和 `training/` 决定网络、标签、损失和评价。LiveGain 允许有符号、非单调的规划价值，另外两种方法校验累计分布。详见[实现状态](../policies/README.md)。`common/eos_collection.py` 采集自然长度。GreedyGain 和 LiveGain 从各自的 `training/collection.py` 调用 `common/endpoint_collection.py`，各自启动 Workflow 采集并评分，只有 LiveGain 额外保留推理 Token IDs。LiveCorrect 只采集自然作答标签。它们只在训练路径加载。推理必须可以独立于这些采集模块运行。
+三个初始预测方法通过 `common/initial.py` 校验首轮观测，在线使用后端向量，各自的 `training/encoder.py` 仅用于离线训练与特征对照。三种 Live 方法在 `common/rolling.py` 中申请单模型观测和求解，`common/prefix_states.py` 与 `common/prefix_fit.py` 分别提供离线前缀提取和候选优化循环。各自的 `predictor/` 和 `training/` 决定网络、标签、损失和评价。LiveGain 允许有符号、非单调的规划价值，另外两种方法校验累计分布。详见[实现状态](../policies/README.md)。六种学习方法读取同一份[原始轨迹](../guides/shared-trajectories.md)。`common/initial_data.py` 和 `common/prefix_states.py` 提供私有特征提取函数。LiveCorrect 只解析与评分自然答案。GreedyGain、LiveGain 分别通过 `common/answer_data.py` 准备私有补答及评分。推理必须可以独立于这些离线模块运行。
 
 ## 4. GreedyFinish 的代码归属
 
@@ -147,10 +149,8 @@ src/vbl_policies/greedy_finish/
 │   ├── inference.py     # 检查特征和覆盖范围，批量调用预测网络
 │   └── checkpoint.py    # 加载、完整性与协议兼容检查
 └── training/
-    ├── spec.py          # 训练配置与分区约定
-    ├── collection.py    # 采样要求、轨迹语义、终止状态校验
+    ├── prepare.py       # 共享轨迹选取后的特征、软标签与训练入口
     ├── encoder.py       # 离线提取冻结模型的输入末位状态
-    ├── features.py      # 组织缓存和样本顺序
     ├── labels.py        # 按题聚合首次 EOS 和右删失标签
     └── trainer.py       # 损失函数、优化、早停、选模与导出
 ```
@@ -159,7 +159,7 @@ src/vbl_policies/greedy_finish/
 
 **调度路径。** 已用 `a` 个 Token 且未结束时，继续 `h` 个 Token 的条件完成概率为 `[F(a+h)−F(a)]/[1−F(a)]`。在池余额及单题剩余空间内，对各候选长度用条件完成概率除以预计实际消耗，取最大值。优先级只用于排序，授权仍受时间片、空槽、余额和单题上限约束。保持现有分箱近似、同分处理与全零时轮转。详细定义见[方法说明](../policies/greedy_finish.md)。本次不调整槽位、不引入 Top-K，也不修改 VBL 适配单个方法。
 
-**训练路径。** Experiment 固定训练、验证题目清单，提供模型、分片执行、随机种子记录和断点恢复。GreedyFinish 决定每题采样次数、目标字段、标签和验证集内用途。当前每题 20 次，单次上限 256，恰在 256 产生 EOS 属于完成，未产生 EOS 才记右删失。每题聚合为一份 17 类软标签。训练使用 6,000 题，700 道验证题按 ID 排序后分为 400 道选模题与 300 道独立回放题。预留回放题和测试题不参与选模。
+**训练路径。** Experiment 按[公共配置采集原始轨迹](../guides/shared-trajectories.md)，固定训练、验证题目清单，提供模型、分片执行、随机种子记录和断点恢复。GreedyFinish 决定每题读取的条数、截取长度和标签。当前每题取 20 条，单次上限 256，恰在 256 产生 EOS 属于完成，未产生 EOS 才记右删失。每题聚合为一份 17 类软标签。训练使用 6,000 题，700 道验证题按 ID 排序后分为 400 道选模题与 300 道独立回放题。预留回放题和测试题不参与选模。
 
 通用采集执行器可选择 VBL 固定配额或原生 vLLM 批量采集。记录实际引擎、版本、种子映射和前缀缓存设置，避免混用不兼容分片。两条路径沿用同一输入协议，批处理差异可能导致生成内容不同。正式调度对照仍走 VBL。其他方法可以自行定义分支采样、补答探测与标签生成，通用执行器不强制所有方法使用长度标签。
 
@@ -211,8 +211,9 @@ src/vbl_policies/greedy_finish/
 
 ```text
 artifacts/
-├── trajectories/<dataset>/<model>/<method>/<version>/   # 采样轨迹与来源清单
-├── features/<dataset>/<model>/<method>/<version>/       # 训练特征、顺序和指纹
+├── trajectories/<dataset>/<model>/<raw-version>/        # 六种学习方法的共享原始轨迹
+├── features/<dataset>/<model>/<method>/<version>/       # 方法私有特征，再按摘要分目录
+├── derived/<dataset>/<model>/<method>/<raw-version>/    # 私有补答、评分或标签，按摘要分目录
 └── predictors/<dataset>/<model>/<method>/<version>/     # 可直接推断的预测器
 ```
 
@@ -232,7 +233,7 @@ artifacts/
 |---|---|---|
 | 手动控制或 Fixed + Fake | VBL、对应接口、Fake | GPU、神经网络库、实验包、数据集、权重 |
 | 已训练的 GreedyFinish 推断 | 支持观测的生成后端、Policy、预测网络及正式权重 | 训练包、训练数据、回放、评分和分析工具 |
-| 采集与训练 | `scripts/collect.py`、`scripts/train.py` 按阶段加载该方法的训练代码与资源 | 测试集、事后绘图、正式对照结果。缓存完整时可跳过重复采集 |
+| 采集与训练 | `scripts/collect.py` 只读取实验级采集配置，`scripts/train.py` 加载对应方法的准备与训练代码 | 测试集、事后绘图、正式对照结果。缓存完整时可跳过重复采集 |
 | 正式 GSM8K 对照 | `scripts/run.py` 加载任务、工作流、方法和评估，按题归档与评分 | 重新训练、回放、Bootstrap、可视化、测试代码 |
 | 独立重新评分 | `scripts/evaluate.py`、预测归档、参考答案和评分配置 | 基础模型、生成后端、Predictor |
 | 可选研究与开发 | `tools/`、`tests/`、`examples/` 各自声明依赖 | 常规统计按归档读取。模型诊断与调度回放另选所需权重或策略 |

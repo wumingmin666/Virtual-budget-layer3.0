@@ -4,11 +4,10 @@ import argparse
 from pathlib import Path
 
 from .config import resolve
-from .dataset import batches_for
+from .dataset import batches_for, questions
 from .manifest import DEFAULT, ROOT, read
-from .protocol import training_identity
+from .protocol import partition, training_identity
 from .resources import add_paths, child, roots
-from .training.sampling import questions
 
 
 def check_unique(parts):
@@ -37,9 +36,7 @@ def audit(path, paths):
         parts[split] = batches_for(spec, cfg["batch_size"])
     check_unique(parts)
     index = {k: questions(parts[k]) for k in ("train", "validation")}
-    ids = index["validation"]["ids"]
-    cut = max(1, len(ids) * 4 // 7)
-    identity = training_identity(index, dict(selection=ids[:cut], replay=ids[cut:]))
+    identity = training_identity(index, partition(index))
     if identity != cfg["training_identity"]:
         raise ValueError(f"review training_identity: {identity}")
     return {k: sum(len(b.inputs) for b in v) for k, v in parts.items()}

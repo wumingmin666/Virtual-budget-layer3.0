@@ -10,7 +10,7 @@
 
 | 范围 | 算法开发者可以做什么 | 审查边界 |
 |---|---|---|
-| `src/vbl_policies/<id>/` | 新增决策器、工厂、配置校验、预测头、标签、损失、采集与训练逻辑 | 方法内闭合，线上不能导入训练代码、评分或生成引擎 |
+| `src/vbl_policies/<id>/` | 新增决策器、工厂、配置校验、预测头、标签、损失、私有准备与训练逻辑 | 方法内闭合，线上不能导入训练代码、评分或生成引擎 |
 | `src/vbl_policies/registry.py` | 登记唯一正式 ID，接入工厂 | 只做注册和分发，不放评分、特征、调度或方法特例 |
 | `configs/policies/<id>.json` | 设置本方法的 K、Q、窗口或其他公开参数 | 不覆盖公共生成参数，不修改对照方法配置 |
 | `configs/predictors/<id>/<model>.json` | 定义模型绑定、训练采样、网络结构与选模参数 | 仅学习型策略需要。按方法和基础模型分别训练 |
@@ -90,8 +90,8 @@ with VBLRuntime(FakeBackend()) as rt:
 
 1. 在方法包暴露工厂。免训练方法加入 `METHODS`，在 `build_factory` 明确分发并拒绝权重，不能落到 RoundRobin。学习型方法加入 `LEARNED`，自动进入 `METHODS`，实现 `load(checkpoint, **options)` 和 `prepare_options(cfg, meta, model_dir, model_sha, options, generation_protocol)`。后者只做校验与绑定，不能修改共享配置或读取测试数据。
 2. 工厂按需声明 `needs_prompt`，`prepare(PolicyBatch)` 返回带正式 ID 的 `PreparedPolicy`。配额以内部 Query ID 为键。工厂可以持有冻结权重，不能保留上一批结果来给下一批调参。
-3. 对学习型方法，`training/__init__.py` 提供 `collection_spec`、`collect_samples`、`fit`，参数以[训练编排器](../../src/vbl_experiments/training/runner.py)为准。只有支持原生长度采集时才提供 `length_checker`。参考 [LiveGain 的采集与拟合](../../src/vbl_policies/live_gain/training/__init__.py)。预测器归方法和基础模型所有。共用无状态工具，不共用方法权重、采样轨迹、训练缓存或标签。
-4. 在 `configs/policies` 新增与 ID 同名的配置，`method_id` 必须相同。添加[实验配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/)和[预测器配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)。标准实验继承同一 `../base.json`。采集、训练和运行指定的版本应相互对应。
+3. 共享来源接口参考 [GreedyFinish](../../src/vbl_policies/greedy_finish/training/prepare.py)，方法声明 `preparation_spec`、`prepare` 和 `fit_prepared`。只允许读取兼容的[公共原始轨迹](shared-trajectories.md)，使用条数和长度应预先声明。记录公共采集和私有准备成本。禁止跨方法复用特征、补答、评分、标签、训练缓存或权重。需要前缀特征和补答时，可参考 [LiveGain](../../src/vbl_policies/live_gain/training/__init__.py)。
+4. 在 `configs/policies` 新增与 ID 同名的配置，`method_id` 必须相同。添加[实验配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/)和[预测器配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)。标准实验继承同一 `../base.json`。只新增训练、运行入口，引用实验目录的 `collect.json` 产物。`trajectory_version` 指向公共来源，`predictor_version` 指向训练输出。
 5. 更新[方法目录](../policies/README.md)，以 [GreedyFinish](../policies/greedy_finish.md) 为八章模板。至少提供一个手算例子、可运行命令、权重兼容条件、实测结果和局限。试训脚本与产物进入项目外独立临时目录，复核和汇报后清理。正式发布按[实验指南](experiments.md)管理。
 
 ## 3. 线上信息和训练隔离
@@ -101,7 +101,7 @@ with VBLRuntime(FakeBackend()) as rt:
 | 模板渲染后的输入、当前已提交前缀、账本状态、事件、获准的模型观测 | 参考答案、评分器、未来 Token、完整真实长度、测试集标签或离线分支结果 |
 | 样本键用于关联、记账、复核 | 按题号查难度表、答案、历史成绩或针对测试顺序写规则 |
 | 冻结的私有预测头、批内已提交状态的数值缓存 | 第二份基础模型、未计费的试答、重复采样挑结果、跨批测试反馈更新 |
-| 训练阶段按协议采集标签，独立回放用于诊断 | 读取测试结果挑权重、K、Q、阈值或报告种子 |
+| 训练阶段按协议生成私有标签，独立回放用于诊断 | 读取测试结果挑权重、K、Q、阈值或报告种子 |
 
 需要 Hidden State 时通过 `FeatureRequest(query_id, consumed)` 读取同一生成请求，检查行序和位置 $P+a-1$。零授权观测可以产生 Prefill 开销。不得用额外生成 Token 推进状态，不得持久化本次临时观测张量。离线因果提取只能用决策时可见的位置。若使用其他模型、外部检索或额外推理，另设资源条件并计入开销。
 

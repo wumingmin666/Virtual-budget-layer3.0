@@ -74,6 +74,16 @@ def add_paths(parser):
         parser.add_argument("--" + key.replace("_", "-"), type=Path)
 
 
+def trajectory_path(paths, dataset, model, version):
+    return (
+        paths["artifact_root"]
+        / "trajectories"
+        / component(dataset)
+        / component(model)
+        / component(version)
+    )
+
+
 def artifact(paths, kind, dataset, model, method, version):
     return (
         paths["artifact_root"]

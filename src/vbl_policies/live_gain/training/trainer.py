@@ -40,5 +40,12 @@ def train(target, data, meta):
     control = target / "bce_only"
     control.mkdir()
     reference, diagnostics = fit(control, 0.0)
+    # Replay needs the training-only baseline, never the held-out outcomes.
+    training = data["train"]
+    cap, step = meta["hard_cap"], meta["interval"]
+    report["age_baseline"] = []
+    for age in range(0, cap, step):
+        y = training.targets[training.age == age, : (cap - age) // step + 1]
+        report["age_baseline"].append(y.double().mean(0).tolist() if len(y) else None)
     report["bce_only"] = dict(**diagnostics, sha256=reference["sha256"])
     return dict(owner="live_gain", schema=SCHEMA, feature=LAST_HIDDEN, **weights), report

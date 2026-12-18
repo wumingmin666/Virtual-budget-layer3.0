@@ -91,13 +91,15 @@ $$
 
 ### 5.1 数据和特征
 
-[训练配置](../../configs/predictors/live_finish/qwen2.5-1.5b-instruct.json)按题划分 GSM8K。正式配置为训练 6,000 题、验证 700 题。验证 ID 排序后前 400 题选模，后 300 题预留回放。每题 20 条独立采样轨迹，共 134,000 条。每条轨迹只采一次完整推理，中间状态沿用本轨迹后续结果。温度 0.7，top_p 0.95，采集起始种子 1303，单题最多 256 Token，遇 EOS 停止。采集不补答、不评分。
+[训练配置](../../configs/predictors/live_finish/qwen2.5-1.5b-instruct.json)指定选取范围，题目划分沿用公共 GSM8K 清单。正式配置为训练 6,000 题、验证 700 题。验证 ID 排序后前 400 题选模，后 300 题预留回放。每题 20 条独立采样轨迹，共 134,000 条。每条轨迹只采一次完整推理，中间状态沿用本轨迹后续结果。温度 0.7，top_p 0.95，公共根种子 1301，单题最多 256 Token，遇 EOS 停止。采集不补答、不评分。
 
 每题保留实际 Prompt IDs。每条轨迹保留采样种子、生成 IDs、长度和自然 EOS 标记。采集异常不能当成正常截断。训练只处理训练题和选模题。离线用冻结模型做右填充、带掩码的因果前向，在 `a=0,16,…,240` 中取所有严格小于轨迹长度的位置。取值为 `P+a−1`，不读入未来 Token。每条轨迹最多贡献 16 个前缀，起点按 20 条后续结果分别参与损失。
 
 特征按轨迹和位置顺序写入方法私有的 BF16 文件，用内存映射按批读取。缓存键覆盖模型、来源清单、分区、特征协议、间隔和宽度，读取时核对文件大小与 SHA-256。只有离线提取进程加载 Transformers 基础模型。
 
 ### 5.2 标签与损失
+
+[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_finish/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。生存监督由轨迹的实际长度和 EOS 即时计算，无需保存额外评分文件。修改间隔、可见长度或条数会重新准备前缀缓存。
 
 | 已生成 | 最终观测 | 从当前状态起的有效窗口标签 |
 |---:|---|---|
@@ -135,7 +137,7 @@ $$
 | [工厂](../../src/vbl_policies/live_finish/factory.py)、[协议](../../src/vbl_policies/live_finish/protocol.py) | 检查预测分布、执行环境和覆盖范围。统一实验入口另验模型指纹和权重归属 |
 | [策略](../../src/vbl_policies/live_finish/policy.py)、[滚动调度](../../src/vbl_policies/common/rolling.py)、[求解器](../../src/vbl_policies/common/optimization.py) | 声明观测、管理批内曲线、生成网格、求解与授权 |
 | [网络](../../src/vbl_policies/live_finish/predictor/model.py)、[推断](../../src/vbl_policies/live_finish/predictor/inference.py) | 读取并校验生存预测头、计算累计曲线 |
-| [采集](../../src/vbl_policies/live_finish/training/__init__.py)、[特征](../../src/vbl_policies/live_finish/training/features.py)、[前缀提取](../../src/vbl_policies/common/prefix_states.py)、[训练器](../../src/vbl_policies/live_finish/training/trainer.py) | 组织独立轨迹，提取边界状态，训练和选模 |
+| [准备](../../src/vbl_policies/live_finish/training/__init__.py)、[前缀提取](../../src/vbl_policies/common/prefix_states.py)、[训练器](../../src/vbl_policies/live_finish/training/trainer.py) | 选取共享轨迹并核对题序，提取边界状态，训练和选模 |
 | [逐轮分析](../../tools/policies/live_finish/rounds.py) | 可选离线工具，从 Decision 或 Trace 单元导出每题决策和最终评分 |
 
 ### 7.1 环境与正式入口
@@ -147,8 +149,10 @@ export PYTHONPATH=.deps/vllm:src HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
 export VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0
 export VLLM_USE_FLASHINFER_SAMPLER=0
 py=.venv/bin/python
-lf=experiments/gsm8k/qwen2.5-1.5b-instruct/live_finish
-"$py" scripts/collect.py --config "$lf/collect.json" --engine vbl
+x=experiments/gsm8k/qwen2.5-1.5b-instruct
+lf="$x/live_finish"
+# 公共版本只采集一次，已有匹配版本时跳过下一行
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
 "$py" scripts/train.py --config "$lf/train.json"
 "$py" scripts/run.py --config "$lf/run.json" --formal --check
 "$py" scripts/run.py --config "$lf/run.json" --formal --record-level decision

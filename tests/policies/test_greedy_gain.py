@@ -4,17 +4,15 @@ from dataclasses import replace
 import pytest
 
 from vbl import PoolSpec, QuerySpec, VBLRuntime
-from vbl.backends import FakeBackend, FakeRequest
+from vbl.backends import FakeRequest
 from vbl.control import Runner
 from vbl.errors import ValidationError
 from vbl_datasets import GSM8KAdapter
-from vbl_evaluation import NumericScorer
 from vbl_policies import Member, PolicyBatch, build_factory
 from vbl_policies.greedy_gain import GreedyGainPolicy, allocate, prepare_options
 from vbl_policies.greedy_gain.protocol import protocol
-from vbl_policies.greedy_gain.training.collection import sample_batch
 from vbl_tasks import NumericTask, TaskInput
-from vbl_workflows import AnswerBudget, ReasoningWorkflow, ScriptedModelAdapter
+from vbl_workflows import ReasoningWorkflow, ScriptedModelAdapter
 
 
 def test_cross_window_cost_and_boundary():
@@ -85,28 +83,18 @@ def test_batch_predict_once_and_no_replan(initial_backend):
         rt.assert_invariants()
 
 
-def test_exact_paired_labels_and_reuse(tmp_path):
+def test_exact_paired_labels_and_reuse(tmp_path, saved_draws):
     path = tmp_path / "train.jsonl"
     path.write_text(
         '{"id":"A","question":"a","answer":"#### 4"}\n{"id":"B","question":"b","answer":"#### 5"}\n'
     )
     batch = next(GSM8KAdapter(path, split="train").iter_batches(2))
-    with VBLRuntime(FakeBackend()) as rt:
-        wf = ReasoningWorkflow(
-            rt,
-            ScriptedModelAdapter({"A": r"\boxed{8}", "B": "?" * 5}, {"A": "4", "B": "5"}),
-            NumericTask(),
-            answer_budget=AnswerBudget.guaranteed(4),
-        )
-        a, b = sample_batch(wf, batch, NumericScorer(), 16, 4, 37, 2)
-        assert [d["seed"] for d in a["draws"]] == [37, 39]
-        assert [d["seed"] for d in b["draws"]] == [38, 40]
-        assert [d["requests"] for d in b["draws"]] == [3, 2]
-        for d in a["draws"]:
-            assert d["success"] == [1, 1, 1, 0, 0]
-            assert d["sources"] == ["forced"] * 3 + ["natural"] * 2
-            assert d["answer_tokens"] == [1, 1, 1, 0, 0]
-        assert not rt._pools
+    a, b = saved_draws(batch, {"A": r"\boxed{8}", "B": "?" * 5}, {"A": "4", "B": "5"})
+    assert [d["requests"] for d in b["draws"]] == [3, 2]
+    for d in a["draws"]:
+        assert d["success"] == [1, 1, 1, 0, 0]
+        assert d["sources"] == ["forced"] * 3 + ["natural"] * 2
+        assert d["answer_tokens"] == [1, 1, 1, 0, 0]
 
 
 def test_paired_loss():
@@ -120,9 +108,8 @@ def test_paired_loss():
     assert losses(torch.zeros_like(y), y)["delta_mse"] == 0.5
 
 
-def test_training_owner_holdout_and_checkpoint(tmp_path):
+def test_training_owner_holdout_and_checkpoint(tmp_path, fit_initial):
     torch = pytest.importorskip("torch")
-    from vbl_policies.greedy_gain.training.trainer import fit_hidden
 
     class Encoder:
         model_sha256 = "sha"
@@ -170,10 +157,10 @@ def test_training_owner_holdout_and_checkpoint(tmp_path):
         ),
     )
     records = dict(train=[question(0), question(1)], validation=[question(2), question(3)])
-    model, report = fit_hidden(tmp_path, records, meta, Encoder(), 4)
+    model, report = fit_initial(records, meta, Encoder(), 4)
     assert len(report["bce_control"]["candidates"]) == 2
     records["validation"][1]["draws"][0]["success"] = [1] * 4
-    other, _ = fit_hidden(tmp_path, records, meta, Encoder(), 4)
+    other, _ = fit_initial(records, meta, Encoder(), 4)
     assert model == other
     path = tmp_path / "predictor.json"
     path.write_text(json.dumps(dict(model=model, metadata=meta)))

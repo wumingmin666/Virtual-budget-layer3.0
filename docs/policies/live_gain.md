@@ -30,7 +30,7 @@
 
 LiveGain 是 v03 的研究方法。与 [GreedyGain](greedy_gain.md) 一样，监督信号来自不同推理长度下的最终评分。GreedyGain 在首轮预测一次，每题先给一个窗口，按单位 Token 净收益追加。LiveGain 可以从零预算直接停止，并在推理过程中更新预测。[LiveCorrect](live_correct.md) 关注自然 EOS 且合规正确，LiveGain 还考虑截断时已经出现的合法答案和后续补答。
 
-三种在线策略使用同一套单模型观测与轮次控制接口，各自采集、训练、选择和加载预测头。旧 Token 统计实现已移除，仅作为历史记录。
+三种在线策略使用同一套单模型观测与轮次控制接口，共享原始轨迹，各自准备数据、训练、选择和加载预测头。旧 Token 统计实现已移除，仅作为历史记录。
 
 ## 2. 问题定义与优化目标
 
@@ -208,17 +208,21 @@ $$
 | 独立回放 | 300 | 20 | 6,000 |
 | 正式测试 | 1,319 | 不参与训练 | — |
 
-上表为正式配置。验证题按 ID 排序，前 4/7 用于选模，其余留给独立回放。同一道题的不同轨迹和前缀始终在同一分区。LiveGain 独立持有所有训练产物，其他方法只统一原题划分。
+上表为正式配置。验证题按 ID 排序，前 4/7 用于选模，其余留给独立回放。同一道题的不同轨迹和前缀始终在同一分区。LiveGain 与其他学习方法共享原始轨迹，独立准备补答、评分、前缀特征和训练标签。
 
-### 5.2 轨迹采集
+### 5.2 读取轨迹与准备端点评分
 
-使用 `--engine vbl` 和完整 [Workflow 配置](../../configs/workflows/reasoning.json)。每条推理轨迹生成一次，温度 0.7、top-p 0.95，允许自然 EOS，硬上限 256。种子从 1305 开始，按分片、轮次和题目位置分配。逐批校验分片，重启同一采集命令可以续采未发布版本。
+[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
 
-1. 保留实际输入 IDs、推理 IDs、种子、长度和 EOS 标记。
+`derived` 中的[端点补答和评分](../../src/vbl_policies/common/answer_data.py)按方法隔离。仅改变评分规则时可复用补答。两个 Gain 方法使用相同的基础轨迹和补答配置，仍会分别运行补答，结果可能有差异。`probe_cost` 记录构建当前端点所需的实际成本。
+
+公共采集只生成基础轨迹，根种子 1301，温度 0.7、top-p 0.95，允许自然 EOS，硬上限 256。以下步骤在本方法的私有准备阶段执行，补答采用[正式工作流](../../configs/workflows/reasoning.json)。
+
+1. 从公共库选择实际输入 IDs、推理 IDs、种子、长度和 EOS 标记。
 2. 每 16 Token 从原始 IDs 截取前缀，含空前缀。按 `numeric_boxed@1` 解析，已有合规答案时直接评分。
-3. 没有合规答案时执行一次约束补答，温度 0、top-p 1、种子 0，每题独立保证最多 16 Token。补答仍无效计错。引擎异常或无效参考答案中止采集。
+3. 没有合规答案时执行一次约束补答，温度 0、top-p 1、种子 0，每题独立保证最多 16 Token。补答仍无效计错。引擎异常或无效参考答案中止准备。
 4. 用 NumericScorer 记录 `success`，同时保存 `sources`、`answer_tokens` 和实际补答次数 `requests`。同题零预算贪心补答只生成一次，EOS 后复用首次覆盖终点的评分和逻辑成本。
-5. 采集结束后单独使用冻结模型对原始轨迹做因果前向，按 $P+a-1$ 提取所有开放前缀。BF16 缓存按来源、模型、分区、特征协议和网格校验。只提取训练与选模分区，独立回放另行执行。
+5. 补答结束后单独使用冻结模型对原始轨迹做因果前向，按 $P+a-1$ 提取所有开放前缀。BF16 缓存按来源、模型、分区、特征协议和网格校验。只提取训练与选模分区，独立回放另行执行。
 
 正式配置有 134,000 条轨迹、2,278,000 个逻辑评分端点。实际补答请求会因直接作答和复用而减少。每条轨迹最多 16 个开放前缀，全部原始向量的存储上限约 6.13 GiB，另需保存轨迹和训练产物。
 
@@ -330,7 +334,7 @@ assert knapsack(second, 16) == {"A": 0, "B": 16}
 |---|---|
 | [policy.py](../../src/vbl_policies/live_gain/policy.py) · [factory.py](../../src/vbl_policies/live_gain/factory.py) | 端点校验、净收益转换、模型绑定和装配 |
 | [predictor/](../../src/vbl_policies/live_gain/predictor/) · [protocol.py](../../src/vbl_policies/live_gain/protocol.py) | 私有 17 维网络、推断、完整作答协议 |
-| [training/collection.py](../../src/vbl_policies/live_gain/training/collection.py) · [端点采集](../../src/vbl_policies/common/endpoint_collection.py) | 独立运行 Workflow，保留推理 IDs 与配对评分 |
+| [私有准备](../../src/vbl_policies/live_gain/training/__init__.py) · [端点采集](../../src/vbl_policies/common/answer_data.py) | 从已保存的前缀运行补答，独立保存补答与配对评分 |
 | [labels.py](../../src/vbl_policies/live_gain/training/labels.py) · [metrics.py](../../src/vbl_policies/live_gain/training/metrics.py) · [trainer.py](../../src/vbl_policies/live_gain/training/trainer.py) | 相对网格、收益损失、诊断、主模型和对照选模 |
 | [rolling.py](../../src/vbl_policies/common/rolling.py) · [optimization.py](../../src/vbl_policies/common/optimization.py) | 轮次、观测、缓存、多选背包与排序 |
 | [离线回放](../../tools/policies/live_gain/replay.py) | 预留轨迹的配额对照，不参与正式推断 |
@@ -338,7 +342,7 @@ assert knapsack(second, 16) == {"A": 0, "B": 16}
 
 ### 7.2 配置入口
 
-[调度配置](../../configs/policies/live_gain.json)设置 K、Q。[模型与训练配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)设置 W、采样、网络和优化参数。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/)提供 `collect.json`、`train.json` 和 `run.json`。默认版本为 `study-1`。
+[调度配置](../../configs/policies/live_gain.json)设置 K、Q。[模型与训练配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)设置 W、轨迹选取范围、网络和优化参数。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/)提供 `train.json` 和 `run.json`。公共 `collect.json` 放在实验目录的上一级，六种方法按来源版本复用。权重默认版本为 `study-1`。
 
 ### 7.3 运行与接入
 
@@ -349,7 +353,8 @@ export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0
 export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
 export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
 py=.venv/bin/python
-lg=experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain
+x=experiments/gsm8k/qwen2.5-1.5b-instruct
+lg="$x/live_gain"
 ```
 
 #### 小规模复现
@@ -359,7 +364,7 @@ lg=experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain
 ```bash
 trial=$(mktemp -d /tmp/vbl-live-gain-XXXXXXXX) || exit 1
 root="$trial/artifacts"
-"$py" scripts/collect.py --config "$lg/collect.json" --engine vbl \
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl \
   --version trial --smoke 24 14 --artifact-root "$root"
 "$py" scripts/train.py --config "$lg/train.json" --source-version trial \
   --version checked --artifact-root "$root"
@@ -378,14 +383,14 @@ PY
 
 `--limit 16` 取开发集前 16 题及第一个生成种子。两档预算分别查看 `runs/live_gain/budget-*/seed-0/` 中的 `workflow_summary.json`、`events/` 和 `evaluation/evaluation_summary.json`。
 
-可选回放使用同一终端变量，在独立进程临时提取预留前缀。每轮每题只取一条轨迹，按真实 EOS 和选中端点的作答成本结算。使用网格对齐的平均预算以便与 Fixed 比较。检查并汇报后清理本次临时目录。
+可选回放使用同一终端变量，首次运行单独生成留出题的补答、评分和前缀特征。按已生成长度分组的对照曲线来自 `selection.json` 中仅用训练题统计的 `age_baseline`。每轮每题只取一条轨迹，按真实 EOS 和选中端点的作答成本结算。使用网格对齐的平均预算以便与 Fixed 比较。检查并汇报后清理本次临时目录。
 
 ```bash
 key=gsm8k/qwen2.5-1.5b-instruct/live_gain
 "$py" -m tools.policies.live_gain.replay \
   --model models/llm/Qwen2.5-1.5B-Instruct \
-  --predictor "$root/predictors/$key/checked" --source "$root/trajectories/$key/trial" \
-  --rates 128 192 --capacity 8 --quantum 16
+  --predictor "$root/predictors/$key/checked" --source "$root/trajectories/gsm8k/qwen2.5-1.5b-instruct/trial" \
+  --rates 128 192 --capacity 8 --quantum 16 --output "$trial/replay.json"
 ```
 
 #### 从头采集与训练
@@ -393,7 +398,8 @@ key=gsm8k/qwen2.5-1.5b-instruct/live_gain
 正式配置包含 LiveGain、RoundRobin 和 Fixed。初次采集与训练需要未占用的版本目录。已有匹配权重时从运行检查开始。
 
 ```bash
-"$py" scripts/collect.py --config "$lg/collect.json" --engine vbl
+# 公共版本只采集一次，已有匹配版本时跳过下一行
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
 "$py" scripts/train.py --config "$lg/train.json"
 "$py" scripts/run.py --config "$lg/run.json" --formal --check
 "$py" scripts/run.py --config "$lg/run.json" --formal --record-level decision \

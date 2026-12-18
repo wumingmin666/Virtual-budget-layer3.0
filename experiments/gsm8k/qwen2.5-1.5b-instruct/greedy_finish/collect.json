@@ -1,6 +1,0 @@
-{
-  "base": "../base.json",
-  "policy": "greedy_finish",
-  "version": "study-1",
-  "training": "greedy_finish/qwen2.5-1.5b-instruct"
-}

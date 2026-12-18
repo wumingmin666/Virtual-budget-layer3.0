@@ -160,9 +160,11 @@ docs/policies/<method_id>.md
 
 以上为实现目录。按需要拆文件，简单方法无需空的预测器目录。公共工具包括 Token 编码、无状态数学函数、求解器、优化循环和归档工具。每个方法自行构造模型、样本和损失。在线装配不得从其他方法目录取训练轨迹、特征、派生标签、预测表、权重或缓存。生成用的基础模型可跨方法保持相同。
 
-**跨方法训练仅要求所用原始训练题集一致。** 以数据版本、切分、稳定样本 ID 和原始题目及参考答案构造题集清单，按键排序后计算指纹。每个训练入口核对实际读入的题目集合，允许不同顺序、重复采样次数、随机种子、派生轨迹、模型结构和训练轮数。记录清洗失败及漏题，防止隐式换题。测试集不得参与训练、选模、阈值调节或在线预测。验证方法由各方法选择并披露。
+跨方法以训练与验证题集、模型和生成条件为比较基准。原始题目和参考答案按稳定键核对题集指纹。每种方法可分别选择采样条数、观察上限、预测网格、标签、结构和训练参数，实际选择与额外计算成本应记录在报告中。测试集不得参与训练、选模、调参或在线预测。
 
-新采集的轨迹版本包含 `questions.json`、`source.json`、`train.jsonl` 和 `validation.jsonl`。新训练的预测器版本包含 `publication.json`、`training_config.json`、`selection.json` 和 `predictor.json`。初始隐藏状态方法使用 `model.schema=2`，训练另存 `selection.json`，部署时需要清单指向的独立权重。LiveFinish 使用 `model.schema="survival_v1"`，LiveCorrect 使用 `model.schema="natural_correct_v1"`，LiveGain 使用 `model.schema="prefix_gain_v1"`。三者各自另存 `selection.json` 和 `head.safetensors`。LiveGain 的 `bce_only/` 仅用于离线对照。
+六种学习方法均已接入[共享原始轨迹](shared-raw-trajectories.md)。基础版本包含 `collection_config.json`、`manifest.json`、`train.jsonl` 和 `validation.jsonl`，增量版本只保存新增记录和父版本引用。特征和标签由方法私有的准备步骤生成。两个 Gain 方法各自准备补答和评分，回放只在选模结束后处理预留题。
+
+新训练的预测器版本包含 `publication.json`、`training_config.json`、`selection.json` 和 `predictor.json`。初始隐藏状态方法使用 `model.schema=2`，部署时需要清单指向的独立权重。LiveFinish 使用 `model.schema="survival_v1"`，LiveCorrect 使用 `model.schema="natural_correct_v1"`，LiveGain 使用 `model.schema="prefix_gain_v1"`。三者各自另存 `head.safetensors`。LiveGain 的 `bce_only/` 仅用于离线对照。
 
 正式实验在同一矩阵内核对各学习型方法的训练与验证题集摘要、权重归属、模型指纹与各自的生成协议。详见[实验指南](../guides/experiments.md)。
 

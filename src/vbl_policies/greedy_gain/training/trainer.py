@@ -8,10 +8,9 @@ import torch
 from safetensors.torch import save
 from torch.nn.functional import binary_cross_entropy_with_logits
 
-from ...common.hidden_cache import cached_features
 from ..predictor.model import head
 from ..protocol import FEATURE
-from .labels import outcomes, transitions
+from .labels import transitions
 
 
 def losses(logits, target):
@@ -100,26 +99,15 @@ def train_head(seed, training, selection, params, network, weight):
     )
 
 
-def fit_hidden(folder, records, meta, encoder, batch_size, features=None):
-    if meta["method_id"] != "greedy_gain" or encoder.model_sha256 != meta["model_sha256"]:
-        raise ValueError("wrong owner or base model")
-    train, valid = records["train"], records["validation"]
-    rows = train + valid
-    ids = [r["sample_id"] for r in rows]
-    select, replay = (set(meta["partition"][k]) for k in ("selection", "replay"))
+def fit_observed(folder, x, observed, cache, meta, n):
     if (
-        not train
-        or len(ids) != len(set(ids))
-        or not select
-        or not replay
-        or select & replay
-        or select | replay != set(ids[len(train) :])
+        meta["method_id"] != "greedy_gain"
+        or len(x) != n + len(meta["partition"]["selection"])
+        or len(observed) != len(x)
     ):
-        raise ValueError("invalid GreedyGain split")
-    observed = outcomes(rows, meta)
+        raise ValueError("invalid GreedyGain owner or rows")
     y = observed.mean(1)
-    x, cache = cached_features(features or folder, rows, meta, encoder, batch_size, FEATURE)
-    idx = [i for i, sid in enumerate(ids) if sid in select]
+    idx = slice(n, None)
     params = meta["fit"]["training"]
     network = meta["fit"]["network"]
     seeds = params["seeds"]
@@ -136,14 +124,11 @@ def fit_hidden(folder, records, meta, encoder, batch_size, features=None):
         cache=cache.name,
         cache_sha256=hashlib.sha256(cache.read_bytes()).hexdigest(),
         selection_metric="delta_mse_then_bce",
-        train_mean=y[: len(train)].mean(0).tolist(),
+        train_mean=y[:n].mean(0).tolist(),
     )
     for name, w in [("main", weight)] + ([("bce_control", 0.0)] if weight else []):
         candidates = [
-            train_head(
-                seed, (x[: len(train)], y[: len(train)]), (x[idx], y[idx]), params, network, w
-            )
-            for seed in seeds
+            train_head(seed, (x[:n], y[:n]), (x[idx], y[idx]), params, network, w) for seed in seeds
         ]
         net, stats = min(candidates, key=lambda pair: (pair[1]["delta_mse"], pair[1]["bce"]))
         weights = save(net.state_dict())
@@ -165,8 +150,8 @@ def fit_hidden(folder, records, meta, encoder, batch_size, features=None):
         report[name] = dict(selected=model, candidates=[s for _, s in candidates], metrics=metrics)
         if name == "main":
             meta["validation"] = dict(
-                samples=len(idx),
-                replay_samples=len(replay),
+                samples=len(x) - n,
+                replay_samples=len(meta["partition"]["replay"]),
                 **{k: v for k, v in stats.items() if k != "history"},
             )
     return report["main"]["selected"], report

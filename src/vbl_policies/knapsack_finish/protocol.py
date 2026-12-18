@@ -13,7 +13,7 @@ def protocol(cfg):
     return fingerprint(
         {
             "method": "knapsack_finish",
-            "task": cfg["task"],
+            "task": {k: cfg["task"].get(k) for k in ("template", "policy", "system_prompt")},
             "reasoning_sampling": cfg["workflow"]["reasoning_sampling"],
             "dtype": cfg["model"]["dtype"],
             "backend": cfg["model"]["backend"],

@@ -150,17 +150,21 @@ $$
 | 独立回放 | 300 | 20 | 6,000 |
 | 测试 | 1,319 | 不参与训练 | — |
 
-验证集按样本 ID 排序，前 4/7 用于选模，余下用于回放。不同策略统一原题划分，GreedyGain 独立持有采样、缓存、标签及权重。
+验证集按样本 ID 排序，前 4/7 用于选模，余下用于回放。不同策略统一原题划分，GreedyGain 读取共享原始轨迹，单独持有补答、评分、初始特征和权重。
 
-### 5.2 轨迹采集
+### 5.2 读取轨迹与准备端点评分
 
-每条推理轨迹只生成一次，温度 0.7、top-p 0.95、上限 256，允许自然 EOS。采样种子从 1302 开始，按分片、轮次和题目位置分配。每个预算点截取原始 Token IDs 前缀，按正式 Answer Contract 解析。
+[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_gain/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
+
+`derived` 中的[端点补答和评分](../../src/vbl_policies/common/answer_data.py)按方法隔离。仅改变评分规则时可复用补答。两个 Gain 方法使用相同的基础轨迹和补答配置，仍会分别运行补答，结果可能有差异。`probe_cost` 记录构建当前端点所需的实际成本。
+
+每条推理轨迹只生成一次，温度 0.7、top-p 0.95、上限 256，允许自然 EOS。公共采集根种子 1301，按题目和采样编号等信息确定逐条种子。每个预算点截取原始 Token IDs 前缀，按正式 Answer Contract 解析。
 
 1. 已有合法答案直接评分，即使错误也不重试。
-2. 否则批量执行一次约束补答，温度 0，上限 16。补答仍无效计错。引擎错误或无效参考答案中止采集。
-3. 同题零预算输入只补答一次。EOS 后沿用首个覆盖结束位置的评分和逻辑成本。按批次校验分片，重启同一采集命令可以续采未发布版本。
+2. 否则批量执行一次约束补答，温度 0，上限 16。补答仍无效计错。引擎错误或无效参考答案中止准备。
+3. 同题零预算输入只补答一次。EOS 后沿用首个覆盖结束位置的评分和逻辑成本。补答与评分分批保存。中断后重新执行相同的准备或训练命令即可续算。
 
-全量共 134,000 条轨迹、2,278,000 个逻辑端点。每题的 `draws` 保留各轮种子、长度、EOS、评分向量、答案来源和补答成本。`requests` 记录实际补答请求数。回放时按所选端点的逻辑补答成本记账。
+公共库共 134,000 条轨迹。训练与选模只处理 128,000 条，共 2,176,000 个逻辑端点。其余 6,000 条留给独立回放。评分向量、答案来源和补答成本写入私有目录。`requests` 记录实际补答请求数。回放时按所选端点的逻辑补答成本记账。
 
 ### 5.3 从轨迹构造软标签
 
@@ -252,16 +256,16 @@ assert allocate(curves, 48, 16) == {"A": 16, "B": 32}
 | [policy.py](../../src/vbl_policies/greedy_gain/policy.py) | 可行端点、单位净收益、完整配额 |
 | [predictor/](../../src/vbl_policies/greedy_gain/predictor/) | 预测头、权重校验、批量推断 |
 | [protocol.py](../../src/vbl_policies/greedy_gain/protocol.py) | 任务、生成、补答、评分协议指纹 |
-| [collection.py](../../src/vbl_policies/greedy_gain/training/collection.py) | 独立轨迹、批量端点补答、去重与逻辑成本 |
+| [私有准备](../../src/vbl_policies/greedy_gain/training/__init__.py) | 读取原始轨迹、批量端点补答、去重与逻辑成本 |
 | [labels.py](../../src/vbl_policies/greedy_gain/training/labels.py) | 配对矩阵校验、转变统计 |
 | [trainer.py](../../src/vbl_policies/greedy_gain/training/trainer.py) | 训练、选模、曲线诊断、权重导出 |
 | [Workflow 前缀分支](../../src/vbl_workflows/probe.py) | 从真实 Token IDs 构造可交给正式补答流程的结果 |
-| [Experiment](../../src/vbl_experiments/training/runner.py) | 资源、数据划分、采集分片、断点恢复与发布 |
+| [公共采集](../../src/vbl_experiments/trajectories/collector.py)、[训练准备](../../src/vbl_experiments/training/preparation.py) | 前者生成原始轨迹，后者核对来源、管理私有缓存并发布权重 |
 | [可选回放工具](../../tools/policies/greedy_gain/replay.py) | 对照和预算诊断，在线运行不导入 |
 
 ### 7.2 配置入口
 
-[预测器参数](../../configs/predictors/greedy_gain/qwen2.5-1.5b-instruct.json)定义采样规模、网络和优化参数。[策略参数](../../configs/policies/greedy_gain.json)的 `window` 必须与 `interval` 一致。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_gain/)下的三个配置共用 [GSM8K 设置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json)。运行配置包含 GreedyGain、RoundRobin 和 Fixed。
+[预测器参数](../../configs/predictors/greedy_gain/qwen2.5-1.5b-instruct.json)定义轨迹选取范围、网络和优化参数。[策略参数](../../configs/policies/greedy_gain.json)的 `window` 必须与 `interval` 一致。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_gain/)下的三个配置共用 [GSM8K 设置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json)。运行配置包含 GreedyGain、RoundRobin 和 Fixed。
 
 ### 7.3 运行与接入
 
@@ -276,10 +280,11 @@ export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0
 export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
 export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
 py=.venv/bin/python
-gg=experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_gain
+x=experiments/gsm8k/qwen2.5-1.5b-instruct
+gg="$x/greedy_gain"
 trial=$(mktemp -d /tmp/vbl-gain-XXXXXXXX)
 root="$trial/artifacts"
-"$py" scripts/collect.py --config "$gg/collect.json" --engine vbl \
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl \
   --artifact-root "$root" --smoke 8 4
 "$py" scripts/train.py --config "$gg/train.json" --artifact-root "$root"
 "$py" scripts/run.py --config "$gg/run.json" --artifact-root "$root" \
@@ -292,18 +297,19 @@ root="$trial/artifacts"
 
 ```bash
 suffix=gsm8k/qwen2.5-1.5b-instruct/greedy_gain/study-1
-"$py" tools/policies/greedy_gain/replay.py \
+"$py" -m tools.policies.greedy_gain.replay \
   --predictor "$root/predictors/$suffix" \
-  --source "$root/trajectories/$suffix" \
-  --features "$root/features/$suffix" --rates 128 192
+  --source "$root/trajectories/gsm8k/qwen2.5-1.5b-instruct/raw-v1" \
+  --output "$trial/replay.json" --rates 128 192
 ```
 
-回放只读取预留题，按原题顺序重新分批。每轮取每题对应的一条轨迹，比较两种损失与两种分配规则、Fixed、训练集平均曲线和批内打乱主模型配额。JSON 中的题数和 Token 总量按轮取平均，`jumps` 和 `cross_jumps` 统计生成前的规划动作。打乱方案每轮改变排列，保留每批总额及配额集合。回放只支持网格上的平均预算。
+首次回放单独准备留出题的补答、评分和特征。回放只读取预留题，按原题顺序重新分批。每轮取每题对应的一条轨迹，比较两种损失与两种分配规则、Fixed、训练集平均曲线和批内打乱主模型配额。JSON 中的题数和 Token 总量按轮取平均，`jumps` 和 `cross_jumps` 统计生成前的规划动作。打乱方案每轮改变排列，保留每批总额及配额集合。回放只支持网格上的平均预算。
 
 #### 正式采集、训练与运行
 
 ```bash
-"$py" scripts/collect.py --config "$gg/collect.json" --engine vbl --version study-1
+# 公共版本只采集一次，已有匹配版本时跳过下一行
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
 "$py" scripts/train.py --config "$gg/train.json" --version study-1
 "$py" scripts/run.py --config "$gg/run.json" --formal --check
 "$py" scripts/run.py --config "$gg/run.json" --formal --output results/experiments/greedy-gain-full

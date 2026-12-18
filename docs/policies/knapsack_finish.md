@@ -129,7 +129,7 @@ $$
 | Linear(128, 17) | 17 | 互斥类别的 logits |
 | Softmax，前 16 类累加 | 16 | 各预算端点的累计完成概率 |
 
-共 198,929 个可训练参数。KnapsackFinish 独立采集、缓存、训练和加载权重。与 GreedyFinish 复用的底层函数只处理采集格式、张量和文件读写，各方法的轨迹、标签、特征缓存及预测器均独立。
+共 198,929 个可训练参数。KnapsackFinish 与 GreedyFinish 只共用原始轨迹。两者独立计算输入特征、完成长度标签并各自选模。
 
 ### 4.4 输出定义
 
@@ -153,7 +153,9 @@ $$
 
 ### 5.2 轨迹采集
 
-起始种子 1301，每道题独立采样 20 次。温度 0.7，top-p 0.95，每次最多 256 Token，保留自然 EOS。记录输入 IDs、种子、长度和 EOS 标记，无需补答和评分。全量配置对应 120,000 条训练轨迹、8,000 条选模轨迹和 6,000 条回放轨迹。
+[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/knapsack_finish/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
+
+公共根种子为 1301，按数据集、分区、题目 ID 与采样编号确定逐条种子。温度 0.7，top-p 0.95，每次最多 256 Token，保留自然 EOS。从公共记录中读取输入 IDs、种子、长度和 EOS 标记，无需补答和评分。全量配置对应 120,000 条训练轨迹、8,000 条选模轨迹和 6,000 条回放轨迹。
 
 ### 5.3 标签构造
 
@@ -227,12 +229,12 @@ assert allocate(batch, curves, 16) == {"A": 64, "B": 64, "C": 0, "D": 0}
 
 - [policy.py](../../src/vbl_policies/knapsack_finish/policy.py) 负责预检、批预测、候选长度和一次性配额。
 - [predictor/](../../src/vbl_policies/knapsack_finish/predictor/) 负责预测头、权重校验与推断。
-- [training/](../../src/vbl_policies/knapsack_finish/training/) 负责采集要求、标签、特征缓存、训练、早停和选模。
+- [training/](../../src/vbl_policies/knapsack_finish/training/) 负责轨迹选取、标签、特征缓存、训练、早停和选模。
 - [protocol.py](../../src/vbl_policies/knapsack_finish/protocol.py) 定义任务、推理采样、模型精度与后端的协议指纹。
 
 ### 7.2 配置入口
 
-[策略配置](../../configs/policies/knapsack_finish.json)只需方法 ID。[预测器配置](../../configs/predictors/knapsack_finish/qwen2.5-1.5b-instruct.json)定义采样和训练参数。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/knapsack_finish/)下的三个配置分别用于采集、训练和运行。环境与资源布局见[实验指南](../guides/experiments.md)。
+[策略配置](../../configs/policies/knapsack_finish.json)只需方法 ID。[预测器配置](../../configs/predictors/knapsack_finish/qwen2.5-1.5b-instruct.json)定义选取范围和训练参数。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/knapsack_finish/)中的训练和运行配置分别指定原始库和发布权重。环境与资源布局见[实验指南](../guides/experiments.md)。
 
 ### 7.3 运行与接入
 
@@ -245,9 +247,10 @@ export HF_HUB_OFFLINE=1 VLLM_ENABLE_V1_MULTIPROCESSING=0
 export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
 export PYTHONPATH=.deps/vllm:src
 py=.venv/bin/python
-kf=experiments/gsm8k/qwen2.5-1.5b-instruct/knapsack_finish
-PYTHONPATH=.deps/vllm-clean:src "$py" scripts/collect.py \
-  --config "$kf/collect.json" --engine native --version study-1
+x=experiments/gsm8k/qwen2.5-1.5b-instruct
+kf="$x/knapsack_finish"
+# 公共版本只采集一次，已有匹配版本时跳过下一行
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
 "$py" scripts/train.py --config "$kf/train.json" --version study-1
 "$py" scripts/run.py --config "$kf/run.json" --formal --check
 trial=$(mktemp -d /tmp/vbl-trial.XXXXXXXX) || exit 1
@@ -255,7 +258,7 @@ trial=$(mktemp -d /tmp/vbl-trial.XXXXXXXX) || exit 1
   --output "$trial/knapsack-finish-39"
 ```
 
-[小样本试训](../guides/experiments.md#4-独立采集训练与选模)时，采集追加 `--smoke 32 16`，采集和训练均使用独立版本号。在项目外的临时目录复制一份 `run.json`，将 `base` 改成实际公共配置的绝对路径，各步骤指定临时 `--artifact-root`，将 KnapsackFinish 的 `predictor_version` 改为试训版本，预检和运行时均加 `--limit 39`。小样本权重禁止用于全量实验。正式 study-1 将 `--limit 39` 换成 `--formal` 并使用新的输出目录即可执行 3 种方法 × 2 档预算 × 3 个种子的全量对照。
+[小样本试训](../guides/experiments.md#4-共享采集独立训练与选模)时，采集追加 `--smoke 32 16`，采集用 `--version raw-trial`，训练用 `--source-version raw-trial --version trial1`。在项目外的临时目录复制一份 `run.json`，将 `base` 改成实际公共配置的绝对路径，各步骤指定临时 `--artifact-root`，将 KnapsackFinish 的 `predictor_version` 改为试训版本，预检和运行时均加 `--limit 39`。小样本权重禁止用于全量实验。正式 study-1 将 `--limit 39` 换成 `--formal` 并使用新的输出目录即可执行 3 种方法 × 2 档预算 × 3 个种子的全量对照。
 
 应用中可直接创建工厂，再传给 `ReasoningWorkflow` 的 `reasoning_policy_factory` 参数。直接调用时由调用方保证模板与采样协议一致。
 

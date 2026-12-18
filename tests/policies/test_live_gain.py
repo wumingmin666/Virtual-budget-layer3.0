@@ -10,7 +10,7 @@ from vbl.models import LAST_HIDDEN
 from vbl_policies import build_factory
 from vbl_policies.live_gain import LiveGainPredictor, prepare_options
 from vbl_policies.live_gain.protocol import protocol
-from vbl_policies.live_gain.training import collection_spec
+from vbl_policies.live_gain.training import preparation_spec
 
 
 def test_protocol_binds_answering_but_not_hard_cap(monkeypatch, tmp_path):
@@ -22,9 +22,8 @@ def test_protocol_binds_answering_but_not_hard_cap(monkeypatch, tmp_path):
         finalize_on_policy_finish=True,
     )
     cfg = dict(task={}, workflow=flow, evaluation={}, model=dict(dtype="bfloat16", backend="vllm"))
-    params = dict(feature=LAST_HIDDEN, samples_per_question=20)
-    index = {"validation": {"ids": ["a", "b"]}}
-    spec = collection_spec(cfg, params, index)
+    params = dict(feature=LAST_HIDDEN)
+    spec = preparation_spec(cfg, params)
     assert spec["forecast_protocol"] == protocol(cfg)
     meta = dict(**spec, hard_cap=256, model_sha256="sha")
     flow["reasoning_hard_cap"] = 192
@@ -42,7 +41,7 @@ def test_protocol_binds_answering_but_not_hard_cap(monkeypatch, tmp_path):
         prepare_options(cfg, meta, None, "sha", {}, None)
     flow["finalize_on_policy_finish"] = False
     with pytest.raises(ValueError, match="policy stop"):
-        collection_spec(cfg, params, index)
+        preparation_spec(cfg, params)
     path = tmp_path / "predictor.json"
     path.write_text(
         json.dumps(

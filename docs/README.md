@@ -17,5 +17,6 @@
 | 选择或开发算法 | [方法目录](policies/README.md) · [策略接入](guides/dynamic.md) · [开发指南](guides/policy.md) |
 | 理解分层 | [总览](architecture/overview.md) · [核心](architecture/runtime.md) · [策略](architecture/policies.md) · [工作流](architecture/task-workflow.md) |
 | 单模型观测 | [Hidden State 与预算边界](architecture/single-model-hidden-state.md) |
+| 采集一次原始轨迹并试训六种学习方法 | [共享轨迹使用指南](guides/shared-trajectories.md) · [架构与数据协议](architecture/shared-raw-trajectories.md) |
 
 [交互式指南](developer-site/dist/index.html) · [导出说明](developer-site/README.md)

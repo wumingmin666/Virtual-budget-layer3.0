@@ -249,14 +249,14 @@ $$
 
 ### 5.2 轨迹采集
 
-全量实验采用[原生 vLLM 采集器](../../src/vbl_experiments/training/native.py)，最大并发 1,152，显存比例 0.45，开启前缀缓存。也可以通过 [VBL 固定配额采集](../../src/vbl_policies/greedy_finish/training/collection.py)。两个引擎各自使用独立的采集版本，批处理方式可能改变生成结果。
+默认由[公共轨迹采集器](../../src/vbl_experiments/trajectories/collector.py)使用 VBL 固定配额生成。也可在独立进程中用[原生 vLLM](../../src/vbl_experiments/trajectories/native.py)，默认并发上限 1,152、显存比例 0.45、开启前缀缓存。两个引擎各自使用独立的采集版本，批处理方式可能改变生成结果。
 
 | 参数 | 正式采集设置 |
 |---|---|
 | 模型、输入 | 冻结 Qwen2.5-1.5B-Instruct，BF16，[数值任务](../../configs/tasks/numeric.json)与实际聊天模板 |
 | 生成参数 | 温度 0.7，`top_p=0.95`，允许自然 EOS |
-| 采样 | 起始种子 1300，每题 20 个不同种子，每条最多 256 Token |
-| 记录 | 每题输入 IDs，每次的 `seed`、`length`、`eos` |
+| 采样 | 根种子 1301，每题 20 个由题目及编号等信息确定的种子，每条最多 256 Token |
+| 记录 | 输入与输出 Token IDs、可选文本、编号、种子、长度、EOS 和结束原因，无评分 |
 
 每条轨迹都可以用满 256 Token，避免因批内竞争提前截断。采集期间不执行补答或评分。训练时根据保存的输入 IDs 提取每题一份特征，20 次采样只用于估计完成分布。
 
@@ -302,7 +302,7 @@ $$
 
 ### 5.6 验证与选模
 
-[训练器](../../src/vbl_policies/greedy_finish/training/trainer.py)每轮关闭 Dropout 和梯度后计算选模 NLL。每个种子保留最低 NLL 的轮次，再在同一结构内选择最佳种子。正式 MLP 选中种子 2 的第 19 轮，选模 NLL 为 1.81612，平均 Brier 为 0.073539。
+[训练器](../../src/vbl_policies/greedy_finish/training/trainer.py)每轮关闭 Dropout 和梯度后计算选模 NLL。每个种子保留最低 NLL 的轮次，再在同一结构内选择最佳种子。实际选中种子、轮次和指标见本次发布的 `selection.json`。
 
 **概率校准。** 对每个端点 `t`，令 `rᵢ(t)` 为第 `i` 道选模题在该长度以内自然结束的实测比例。`selection.json` 里的 `mean_cdf` 与 `observed_cdf` 分别记录各端点预测值与实测值的跨题平均。`brier_by_endpoint` 记录对每条轨迹的二元完成事件计算的平均平方误差。
 
@@ -414,10 +414,12 @@ with VBLRuntime(FakeBackend()) as rt:
 | 想调整的内容 | 配置文件 |
 |---|---|
 | 时间片、策略槽位 | [策略配置](../../configs/policies/greedy_finish.json) |
-| 预测窗口、采样次数、网络、优化器 | [预测器配置](../../configs/predictors/greedy_finish/qwen2.5-1.5b-instruct.json) |
+| 采集次数、上限、根种子 | [共享采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json) |
+| 生成分布 | [共享采样参数](../../configs/sampling/reasoning.json) |
+| 预测窗口、使用条数及上限、网络、优化器 | [预测器配置](../../configs/predictors/greedy_finish/qwen2.5-1.5b-instruct.json) |
 | 单题推理上限、采样、补答 | [工作流配置](../../configs/workflows/reasoning.json) |
 | 数据集、模型、批大小、平均预算、推理种子 | [公共实验配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json) |
-| 采集、训练及对照方法与权重版本 | [方法实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/) |
+| 训练及对照方法与权重版本 | [方法实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/) |
 
 ### 7.3 运行与接入
 
@@ -429,7 +431,8 @@ with VBLRuntime(FakeBackend()) as rt:
 
 ```bash
 py=.venv/bin/python
-gf=experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish
+x=experiments/gsm8k/qwen2.5-1.5b-instruct
+gf="$x/greedy_finish"
 export HF_HUB_OFFLINE=1 VLLM_ENABLE_V1_MULTIPROCESSING=0
 export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
 export PYTHONPATH=.deps/vllm:src
@@ -450,15 +453,15 @@ trial=$(mktemp -d /tmp/vbl-trial.XXXXXXXX) || exit 1
 
 #### 从头采集与训练
 
-先执行上面的环境设置。首次创建 study-1 时使用以下命令，原生采集和补丁版推理各自使用独立进程。已有同名版本时选择新的版本号，并在自己的运行配置中同步设置 `predictor_version`。
+先执行上面的环境设置。六种方法只需采集一次，已有兼容的 `raw-v1` 时直接执行训练命令。原生采集的环境和独立版本设置见[使用指南](../guides/shared-trajectories.md)。已有同名版本时选择新的版本号，并在自己的运行配置中同步设置 `predictor_version`。
 
 ```bash
-PYTHONPATH=.deps/vllm-clean:src "$py" scripts/collect.py \
-  --config "$gf/collect.json" --engine native --version study-1
+# 公共版本只采集一次，已有匹配版本时跳过下一行
+"$py" scripts/collect.py --config "$x/collect.json" --engine vbl --version raw-v1
 "$py" scripts/train.py --config "$gf/train.json" --version study-1
 ```
 
-正式训练输出位于 `artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/study-1/`。正式入口校验完整发布目录。[小样本试训](../guides/experiments.md#4-独立采集训练与选模)可在采集时追加 `--smoke 32 16`，采集和训练都使用独立版本。试训权重仅限开发分区。
+正式训练默认从 `raw-v1` 读取，权重位于 `artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/study-1/`。用 `--source-version` 改变输入版本，`--version` 指定新权重版本。[小样本试训和回放](../guides/shared-trajectories.md)使用项目外目录，试训权重仅限开发分区。
 
 #### Python 接入
 

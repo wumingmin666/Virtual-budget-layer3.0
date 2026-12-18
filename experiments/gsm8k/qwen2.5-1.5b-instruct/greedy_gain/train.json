@@ -1,6 +1,7 @@
 {
   "base": "../base.json",
   "policy": "greedy_gain",
+  "trajectory_version": "raw-v1",
   "version": "study-1",
   "training": "greedy_gain/qwen2.5-1.5b-instruct"
 }

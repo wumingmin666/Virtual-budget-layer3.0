@@ -62,9 +62,9 @@ def summarize_schedule(root):
     cap = cfg["workflow"]["reasoning_hard_cap"]
     output = {}
     for rate in cfg["reasoning_budgets_per_query"]:
-        counts = Counter()
+        counts: Counter[str] = Counter()
         for seed in cfg["seeds"]:
-            cell = root / manifest.get("layout", "") / method / f"budget-{rate}" / f"seed-{seed}"
+            cell = root / manifest["layout"] / method / f"budget-{rate}" / f"seed-{seed}"
             files = list(cell.glob("events/*-reasoning/events.jsonl"))
             if len(files) != len(read(cell / "workflow_summary.json")["batches"]):
                 raise ValueError("incomplete scheduling traces")

@@ -6,13 +6,11 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import torch
 
-from vbl_experiments.manifest import digest, fingerprint, model_files, read
+from vbl_experiments.manifest import read, write
 from vbl_policies.common.optimization import knapsack, rank_plan
-from vbl_policies.common.prefix_states import extract_groups
 from vbl_policies.live_correct import LiveCorrectPredictor
 from vbl_policies.live_correct.predictor.model import probabilities
 from vbl_policies.live_correct.training.labels import annotate
@@ -53,26 +51,17 @@ def simulate(draws, forecasts, cap, step, rate, capacity, quantum):
 
 
 @torch.inference_mode()
-def replay(predictor, source, model, rates, capacity, quantum, batch_size):
+def replay(predictor, source, model, rates, capacity, quantum, batch_size, config=None):
     path = predictor / "predictor.json"
     meta = read(path)["metadata"]
-    net = LiveCorrectPredictor(path, fingerprint(model_files(model)))
-    valid = source / "validation.jsonl"
-    if (
-        digest(source / "source.json") != meta["source_sha256"]
-        or digest(valid) != meta["source_hashes"]["validation"]
-    ):
-        raise ValueError("wrong replay trajectories")
-    ids = set(meta["partition"]["replay"])
-    with valid.open() as stream:
-        rows = [r for r in map(json.loads, stream) if r["sample_id"] in ids]
-    if not ids or len(rows) != len(ids) or ids.intersection(meta["partition"]["selection"]):
-        raise ValueError("wrong replay split")
+    from tools.policies.shared_replay import held_out
+
+    with torch.inference_mode(False):
+        rows, features = held_out(predictor, source, "live_correct", model, config)
+    net = LiveCorrectPredictor(path, meta["model_sha256"])
     step, cap = net.interval, net.cap
-    with TemporaryDirectory(prefix="vbl-live-correct-replay-") as temp:
-        features = extract_groups({"replay": rows}, meta, model, Path(temp), batch_size)["replay"]
-        data = annotate(features, rows, step)
-        logits = torch.cat([net.model(x.float()) for x in data.states.split(1024)])
+    data = annotate(features, rows, step)
+    logits = torch.cat([net.model(x.float()) for x in data.states.split(1024)])
     q, _, c, valid_cdf, correct_cdf = probabilities(logits)
     eos_cdf = 1 - (1 - q).cumprod(-1)
     targets = {"eos": eos_cdf, "valid": valid_cdf, "correct": correct_cdf}
@@ -115,10 +104,19 @@ def replay(predictor, source, model, rates, capacity, quantum, batch_size):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("predictor", "source", "model"):
-        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--predictor", type=Path, required=True)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--model", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--rates", nargs="+", type=int, default=[128, 192])
     parser.add_argument("--capacity", type=int, default=8)
     parser.add_argument("--quantum", type=int, default=16)
     parser.add_argument("--batch-size", type=int, default=32)
-    print(json.dumps(replay(**vars(parser.parse_args())), indent=2))
+    args = vars(parser.parse_args())
+    output = args.pop("output")
+    report = replay(**args)
+    if output:
+        write(output, report)
+    else:
+        print(json.dumps(report, indent=2))

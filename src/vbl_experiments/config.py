@@ -19,12 +19,26 @@ def resolve(path, paths=None, split="test"):
         "schema_version setting_id dataset model backend task evaluation workflow batch_size "
         "reasoning_budgets_per_query seeds record_level methods policy version training".split()
     )
-    if cfg.keys() - fields or cfg["schema_version"] != 2:
+    if split == "collection":
+        fields.difference_update({"training", "methods", "policy"})
+        fields.add("collection")
+    elif split == "training":
+        fields.add("trajectory_version")
+    if split == "collection" and "collection" not in cfg:
+        raise ValueError("use the experiment-level collect.json without a policy")
+    if split == "training" and not {"trajectory_version", "training", "version"} <= cfg.keys():
+        raise ValueError("use train.json with trajectory_version from the shared collect.json")
+    if cfg.keys() - fields or cfg.get("schema_version") != 2:
         raise ValueError(f"unknown configuration fields or version: {cfg.keys() - fields}")
-    if cfg["record_level"] not in ("basic", "decision", "trace"):
+    if split != "collection" and cfg["record_level"] not in ("basic", "decision", "trace"):
         raise ValueError("invalid record level")
-    for key in ("task", "evaluation", "workflow"):
+    for key in (
+        ("task", "workflow") if split == "collection" else ("task", "evaluation", "workflow")
+    ):
         cfg[key] = component_config(key + "s" if key != "evaluation" else key, cfg[key])
+    sampling = cfg["workflow"]["reasoning_sampling"]
+    if isinstance(sampling, str):
+        cfg["workflow"]["reasoning_sampling"] = component_config("sampling", sampling)
     for key in ("dataset", "model"):
         cfg[key + "_id"] = component(cfg[key])
     ds = component_config("datasets", cfg["dataset"])
@@ -52,9 +66,9 @@ def resolve(path, paths=None, split="test"):
             path=str(child(child(paths["data_root"], ds["root"]), row["file"])),
         )
 
-    if split == "training":
+    if split in ("training", "collection"):
         cfg["splits"] = {k: spec(k) for k in ("train", "validation")}
-        if cfg.get("policy") not in METHODS or "methods" in cfg:
+        if split == "training" and (cfg.get("policy") not in METHODS or "methods" in cfg):
             raise ValueError("need a training config")
     else:
         cfg["dataset"] = spec(split)
@@ -88,6 +102,11 @@ def resolve(path, paths=None, split="test"):
     ):
         raise ValueError("batch exceeds resident capacity")
     flow = cfg["workflow"]
+    if split == "collection":
+        from .trajectories.config import validate
+
+        validate(cfg)
+        return cfg
     for key, minimum in (("seeds", 0), ("reasoning_budgets_per_query", 1)):
         values = cfg[key]
         if (
