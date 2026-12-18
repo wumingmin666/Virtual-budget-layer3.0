@@ -38,7 +38,11 @@ class NumericTask:
     def __post_init__(self) -> None:
         if isinstance(self.prompt_builder, MathPromptBuilder):
             template = self.prompt_builder.template
-            if "{question}" not in template or ("####" in template) == self.contract.boxed:
+            if (
+                "{question}" not in template
+                or ("####" in template) != (self.contract.name == "numeric_hash@1")
+                or (self.contract.name == "numeric_final@1" and "Final Answer:" not in template)
+            ):
                 raise ValueError("math prompt and answer format mismatch")
 
     @classmethod

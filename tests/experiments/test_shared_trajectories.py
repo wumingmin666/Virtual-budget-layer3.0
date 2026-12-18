@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from vbl_experiments.config import resolve
-from vbl_experiments.manifest import DEFAULT, digest, read, write
+from vbl_experiments.manifest import ROOT, digest, read, write
 from vbl_experiments.resources import artifact, roots, trajectory_path
 from vbl_experiments.storage import writer
 from vbl_experiments.training import preparation, runner
@@ -19,30 +19,30 @@ from vbl_experiments.trajectories.schema import observation, project
 from vbl_experiments.trajectories.storage import publish
 from vbl_policies.registry import LEARNED
 
-BASE = DEFAULT.parent.parent
+DEFAULT = ROOT / "experiments/gsm8k/qwen2.5-1.5b-instruct/main.json"
+
+BASE = DEFAULT.parent
 COLLECT = BASE / "collect.json"
-TRAIN = BASE / "greedy_finish/train.json"
+TRAIN = BASE / "train/greedy_finish.json"
 
 
 @pytest.mark.parametrize("name", LEARNED)
 def test_source_reference_is_method_independent(name):
     from importlib import import_module
 
-    from vbl_experiments.manifest import ROOT
-
-    cfg = resolve(BASE / name / "train.json", split="training")
+    cfg = resolve(BASE / "train" / f"{name}.json", split="training")
     method = import_module("vbl_policies." + name + ".training")
     params = read(ROOT / "configs/predictors" / (cfg["training"] + ".json"))
     preparation.check_params(method, cfg, params)
     assert callable(method.prepare) and callable(method.fit_prepared)
-    assert (cfg["policy"], cfg["trajectory_version"]) == (name, "raw-v1")
+    assert (cfg["policy"], cfg["trajectory_version"]) == (name, "final-v1")
 
 
 def test_one_public_source_and_separate_private_paths(tmp_path):
     paths = roots({"artifact_root": tmp_path})
     shared, private = set(), set()
     for method in LEARNED:
-        cfg = resolve(BASE / method / "train.json", paths, split="training")
+        cfg = resolve(BASE / "train" / f"{method}.json", paths, split="training")
         key = cfg["dataset_id"], cfg["model_id"]
         shared.add(trajectory_path(paths, *key, cfg["trajectory_version"]))
         for kind in ("derived", "features", "predictors"):
@@ -320,7 +320,7 @@ def test_private_preparation_and_reuse(source, tmp_path, monkeypatch):
     pytest.importorskip("safetensors")
     from safetensors.torch import load_file
 
-    from vbl_policies.greedy_finish.training.encoder import PromptEncoder
+    from vbl_policies.common.hidden import PromptEncoder
 
     s = source
     cfg = resolve(TRAIN, split="training")
@@ -330,7 +330,12 @@ def test_private_preparation_and_reuse(source, tmp_path, monkeypatch):
     index = {k: dict(ids=sorted(rows), dataset_sha256=k) for k, rows in s.prompts.items()}
 
     def describe(*args):
-        return s.plan["protocol"], s.prompts, index, SimpleNamespace(decode=str)
+        return (
+            s.plan["protocol"],
+            s.prompts,
+            index,
+            SimpleNamespace(decode=str, config=SimpleNamespace(text_config={"d_model": 4})),
+        )
 
     monkeypatch.setattr(preparation, "describe", describe)
     calls = []
@@ -380,6 +385,17 @@ def test_private_preparation_and_reuse(source, tmp_path, monkeypatch):
     monkeypatch.setattr(shared_replay, "describe", describe)
     folder = artifact(paths, "predictors", cfg["dataset_id"], cfg["model_id"], "greedy_finish", "x")
     meta = read(folder / "predictor.json")["metadata"]
+    assert meta["feature_spec"] == dict(name=params["feature"], width=4, dtype="bfloat16")
+
+    def different_decoder(*args):
+        protocol, prompts, index, adapter = describe(*args)
+        adapter.config = SimpleNamespace(n_embd=8)
+        return protocol, prompts, index, adapter
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shared_replay, "describe", different_decoder)
+        with pytest.raises(ValueError, match="feature"):
+            shared_rows(folder, meta)
     with pytest.raises(ValueError, match="wrong trajectory version"):
         shared_rows(folder, meta, target.with_name("wrong"))
     data, held, states = shared_rows(folder, meta)
@@ -417,3 +433,35 @@ def test_missing_source_and_auto_collect_preflight(tmp_path, monkeypatch):
     argv.extend(["--source-version", "other"])
     with pytest.raises(ValueError, match="does not match"):
         runner.train()
+
+
+def test_external_training_config_still_checks_model_and_method(tmp_path, monkeypatch):
+    settings = read(TRAIN)["training"]
+    config = tmp_path / "settings" / (settings + ".json")
+    config.parent.mkdir(parents=True)
+    params = read(ROOT / "configs/predictors" / (settings + ".json"))
+    params["data"]["draws_per_question"] = 4
+    write(config, params)
+    recorded = []
+    monkeypatch.setattr(
+        runner, "train_shared", lambda args, cfg, values, *rest: recorded.append(values)
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "train",
+            "--config",
+            str(TRAIN),
+            "--predictor-config-root",
+            str(tmp_path / "settings"),
+            "--check",
+        ],
+    )
+    runner.train()
+    assert recorded == [params]
+    for field in ["method_id", "model"]:
+        config.write_text(json.dumps({**params, field: "other"}))
+        with pytest.raises(SystemExit):
+            runner.train()
+    assert recorded == [params]

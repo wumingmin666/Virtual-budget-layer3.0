@@ -9,7 +9,7 @@ from vbl import GenerationRequest, StructuredOutputConstraint
 from vbl.backends import FakeRequest
 from vbl.errors import CapacityError
 from vbl.models import ModelAdapter
-from vbl_tasks import Prompt
+from vbl_tasks import AnswerResolution, Prompt, Task
 
 
 @dataclass(frozen=True)
@@ -74,8 +74,26 @@ class OutputProtocol:
     end: str = "</think>"
 
     def __post_init__(self) -> None:
-        if not self.start or not self.end or self.start == self.end:
+        if (
+            any(not isinstance(x, str) or not x.strip() for x in (self.start, self.end))
+            or self.start in self.end
+            or self.end in self.start
+        ):
             raise ValueError("distinct nonempty thinking markers required")
+
+    @classmethod
+    def from_config(cls, config: Mapping[str, object]) -> OutputProtocol | None:
+        """Resolve a model's answer visibility without inspecting its name."""
+        rule = config.get("output_protocol", {"mode": "plain"})
+        if rule == {"mode": "plain"}:
+            return None
+        if (
+            not isinstance(rule, dict)
+            or set(rule) != {"mode", "start", "end"}
+            or rule["mode"] != "tagged"
+        ):
+            raise ValueError("output_protocol requires plain or tagged with start and end")
+        return cls(rule["start"], rule["end"])
 
     def visible(self, text: str, opened: bool) -> str | None:
         if self.start in text:
@@ -120,6 +138,20 @@ class ModelIO:
 
     def visible(self, text: str, opened: bool) -> str | None:
         return self.protocol.visible(text, opened) if self.protocol else text
+
+    def reasoning_text(self, ids: tuple[int, ...]) -> str:
+        if self.protocol and isinstance(self.adapter, ModelAdapter):
+            return self.adapter.decode(ids, preserve=(self.protocol.start, self.protocol.end))
+        return self.adapter.decode(ids)
+
+    def resolve(self, task: Task, text: str, opened: bool, *, eos: bool = True) -> AnswerResolution:
+        visible = self.visible(text, opened)
+        if visible is None:
+            return AnswerResolution(False, "thinking")
+        boundary = getattr(task.contract, "resolve_boundary", None)
+        if boundary is not None:
+            return boundary(visible, eos=eos)
+        return task.contract.resolve_reasoning(visible)
 
     def suffix(self, instruction: str, thinking: bool) -> tuple[int, ...]:
         end = "\n" + self.protocol.end if thinking and self.protocol else ""

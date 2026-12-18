@@ -1,14 +1,19 @@
 from .adapter import ModelAdapter
 from .context import ContextWindow, resolve_context_window
-from .features import LAST_HIDDEN, FeatureBatch, FeatureRequest, FeatureSpec
+from .features import LAST_HIDDEN, FeatureBatch, FeatureRequest, FeatureRequirement, FeatureSpec
+from .metadata import ModelMetadata, hidden_spec, text_config
 from .request import GenerationRequest, StructuredOutputConstraint
 
 __all__ = [
     "FeatureBatch",
     "FeatureRequest",
+    "FeatureRequirement",
     "FeatureSpec",
     "LAST_HIDDEN",
     "ModelAdapter",
+    "ModelMetadata",
+    "hidden_spec",
+    "text_config",
     "GenerationRequest",
     "StructuredOutputConstraint",
     "ContextWindow",

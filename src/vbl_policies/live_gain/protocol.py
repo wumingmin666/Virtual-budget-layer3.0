@@ -14,6 +14,7 @@ def protocol(cfg):
         task=cfg["task"],
         evaluation=cfg["evaluation"],
         workflow=workflow,
+        output_protocol=cfg["model"].get("output_protocol", {"mode": "plain"}),
         backend=cfg["model"]["backend"],
         dtype=cfg["model"]["dtype"],
     )

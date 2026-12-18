@@ -30,7 +30,10 @@ def losses(logits, target):
 def diagnostics(pred, observed, interval):
     y = observed.mean(1)
     stats = {}
-    for a, b in ((16, 32), (16, 64), (16, 128), (64, 128), (128, 192), (192, 256)):
+    last = y.shape[1] - 1
+    points = sorted({1, 2, max(1, last // 4), max(1, last // 2), max(1, 3 * last // 4), last})
+    for i, j in sorted(set(zip(points[:-1], points[1:], strict=True)) | {(1, last)}):
+        a, b = i * interval, j * interval
         if a % interval or b % interval or b // interval >= y.shape[1]:
             continue
         i, j = a // interval, b // interval
@@ -39,6 +42,7 @@ def diagnostics(pred, observed, interval):
         groups = torch.tensor_split(predicted.argsort(descending=True, stable=True), 4)
         means = [float(actual[g].mean()) if len(g) else None for g in groups]
         stats[f"{a}-{b}"] = dict(
+            samples=len(actual),
             predicted=float(predicted.mean()),
             observed=float(actual.mean()),
             std=float(predicted.std(unbiased=False)),

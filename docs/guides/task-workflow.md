@@ -103,8 +103,9 @@ PYTHONPATH=src python3 examples/10_numeric_workflow.py \
 
 - 只把允许模型使用的字段加入 `input_fields`。ID 在整个 split 内唯一。题目是非空字符串。缺标签可以推理，标签为 0 是合法数值。
 - 预处理 GSM8K 读取 `question`、`problem_id`、`gold_answer`，保留可选的 `answer_text`。原始 GSM8K 从 `answer` 最后一个 `####` 后提取参考值。没有 ID 时使用原文件行号，重新排序后应更新数据版本。
-- 默认 `numeric_boxed@1` 解析最后一个完整的 `\boxed{...}`。历史标记格式可用 `NumericTask.hash_numeric()`，或同时把配置的 `contract` 改为 `numeric_hash@1` 并在模板中注明 `####`。补答只接受纯数值，不能带解释或单位。
-- 只在模型可见的回答区域识别自然答案。若模板打开 `<think>` 而模型尚未关闭，Workflow 为补答后缀添加关闭标记。其他协议可传 `OutputProtocol(start=..., end=...)`，普通纯文本场景也可用 `output_protocol=None` 关闭过滤。
+- 基础 API 的默认 `numeric_boxed@1` 解析最后一个完整的 `\boxed{...}`。历史标记格式可用 `NumericTask.hash_numeric()`，或同时把配置的 `contract` 改为 `numeric_hash@1` 并在模板中注明 `####`。补答只接受纯数值，不能带解释或单位。
+- 手动创建 `ReasoningWorkflow` 默认按普通文本处理。带思考区段的模型须显式传入 `output_protocol=OutputProtocol()` 或 `OutputProtocol.from_config(model_config)`。`examples/10_numeric_workflow.py` 可用 `--model-config configs/models/deepseek-r1-distill-qwen-1.5b.json` 指定可见性，权重路径仍由 `--model` 指定。实验脚本自动读取[模型配置](model-compatibility.md)。
+- 只在模型可见的回答区域识别自然答案。标记模式下，若模板打开 `<think>` 而模型尚未关闭，Workflow 为补答后缀添加关闭标记。其他协议可传 `OutputProtocol(start=..., end=...)`，普通纯文本场景也可用 `output_protocol=None` 关闭过滤。
 
 ## 4. 设置预算与策略
 
@@ -173,3 +174,7 @@ PYTHONPATH=src python3 -S examples/12_rescore.py results/vllm-five \
 重评命令读取示例 10 保存的数据配置，使用原文件内容校验 SHA-256。数据移位时可用 `--data` 指向相同文件。修改容差时使用 `--evaluation` 指定新配置。库调用可通过 `RunWriter` 逐批追加 `WorkflowResult`，之后使用 `Evaluator.evaluate_run(path, references)` 显式传入参考记录。
 
 默认相对容差为 `1e-4`，绝对容差为 `1e-8`。严格模式比较规范化分数，`50%` 与 `1/2` 仍相等。有标签但未作答计错，缺失或损坏的参考值单独统计。分母为零时返回 `null`。重复样本键、预测文件损坏、版本冲突和未完整结算的运行会拒绝评分。指标定义见[架构第 6 节](../architecture/task-workflow.md)。
+
+## 方案 E
+
+实验选择任务组件 numeric_final 时，使用 Final Answer 标记和 numeric_final@1。解析只读取可见回答，接受明确末尾标记、等价方框、Hash、成对强调及有限单位，冲突或后续还有推理则拒绝。截断的裸数字需换行结束，闭合方框可独立完成。无效时沿用纯数值补答。归档重评使用已记录的规范答案，改变解析协议须重新解析原始输出并重新判定是否补答。原 numeric 组件保留 Boxed 语义。

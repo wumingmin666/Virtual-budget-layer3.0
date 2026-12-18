@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Mapping
 from time import perf_counter
 from typing import Any
 
 from vbl import Lifecycle
 from vbl.control import PolicyContext
-from vbl.errors import CapabilityError, ValidationError
-from vbl.models import LAST_HIDDEN, FeatureRequest
+from vbl.errors import ValidationError
+from vbl.models import FeatureRequest, FeatureRequirement
 
 from ..preparation import AllocationProposal, DeferredFixed, PolicyBatch, PreparedPolicy, fixed_plan
 
-# Persisted with each method in the experiment manifest, separately from training metadata.
-INITIAL_SOURCE = {"provider": "vllm_v1", "boundary": "prompt_end", "feature": LAST_HIDDEN}
+
+def initial_requirement(model: Any) -> FeatureRequirement:
+    return FeatureRequirement(("prompt_end",), width=getattr(model, "width", None))
 
 
-def initial_options(cfg, meta, model_sha):
-    if cfg["model"]["backend"] != "vllm" or os.getenv("VLLM_USE_V2_MODEL_RUNNER") != "0":
-        raise CapabilityError(
-            "initial observation requires patched vLLM with VLLM_USE_V2_MODEL_RUNNER=0"
-        )
-    if meta.get("model_sha256") != model_sha:
+def initial_options(meta, model_sha):
+    if not model_sha or meta.get("model_sha256") != model_sha:
         raise ValueError("initial predictor requires a matching model fingerprint")
     return {"model_sha256": model_sha}
 

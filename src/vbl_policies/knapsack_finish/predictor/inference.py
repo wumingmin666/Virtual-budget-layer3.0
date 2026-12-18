@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ...common.feature_identity import verified_feature
 from ...common.initial import host_states
 from ...common.numeric import check_vector
 
@@ -23,6 +24,7 @@ class KnapsackFinishPredictor:
             raise ValueError("knapsack_finish: incompatible checkpoint owner or version")
         if not model_sha256 or model_sha256 != meta["model_sha256"]:
             raise ValueError("KnapsackFinish requires the matching model fingerprint")
+        verified_feature(meta, model["width"])
         from .checkpoint import load_head
 
         self.interval, self.cap = meta["interval"], meta["hard_cap"]

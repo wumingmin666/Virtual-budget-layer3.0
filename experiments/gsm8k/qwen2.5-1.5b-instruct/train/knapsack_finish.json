@@ -1,0 +1,7 @@
+{
+  "base": "../base.json",
+  "policy": "knapsack_finish",
+  "trajectory_version": "final-v1",
+  "version": "final-1",
+  "training": "knapsack_finish/qwen2.5-1.5b-instruct"
+}

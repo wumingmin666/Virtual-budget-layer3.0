@@ -12,7 +12,9 @@ from vbl_tasks import NumericTask, TaskInput
 class InitialBackend(FakeBackend):
     def __init__(self, lengths):
         super().__init__()
-        self.capabilities = replace(self.capabilities, model_features=(FeatureSpec(2),))
+        self.capabilities = replace(
+            self.capabilities, sample_recovery=True, model_features=(FeatureSpec(2),)
+        )
         self.lengths = lengths
         self.reads = []
         self.offset = 0
@@ -98,7 +100,7 @@ def fit_initial(tmp_path):
     pytest.importorskip("torch")
     pytest.importorskip("safetensors")
 
-    from vbl.models import LAST_HIDDEN
+    from vbl.models import LAST_HIDDEN, FeatureSpec
     from vbl_experiments.resources import roots
     from vbl_experiments.training.preparation import Preparation
     from vbl_policies.common.eos_labels import targets
@@ -110,6 +112,7 @@ def fit_initial(tmp_path):
         meta.update(
             train_count=len(records["train"]),
             source_version="v1",
+            feature_spec=FeatureSpec(2).identity(),
             source_sha256="a" * 64,
             caches={},
             dataset_id="d",

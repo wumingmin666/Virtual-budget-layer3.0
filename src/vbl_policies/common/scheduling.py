@@ -74,3 +74,14 @@ def proposal(
         {"candidates": len(ids), "free": ctx.snapshot.unallocated, **info},
         {k: ctx.snapshot.queries[k].consumed for k in ids},
     )
+
+
+def candidate_step(interval: int, step: int | None, cap: int | None = None) -> int:
+    """Only evaluate endpoints supported by the predictor."""
+    if step is None:
+        step = interval
+    if positive(step, "allocation_step") % positive(interval, "interval") or (
+        cap is not None and step > cap
+    ):
+        raise ValueError("allocation_step outside trained grid")
+    return step

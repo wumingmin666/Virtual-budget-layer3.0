@@ -10,7 +10,24 @@ from vbl.models.features import FeatureBatch, FeatureRequest, FeatureSpec
 from vbl.types import Blocker, Lifecycle, Reason
 
 from .base import BackendCapabilities, FeatureUsage, Gate, GenerationResult
+from .vllm_features import observation_support
 from .vllm_hooks import ExecutionTrace
+
+
+def termination_options(eos_ids, ignore_eos: bool) -> dict[str, Any]:
+    """vLLM normally adds the tokenizer EOS and generation defaults.
+
+    Disable implicit stops and pass exactly the adapter's resolved set. In the
+    pinned vLLM release explicit stop IDs remain active with ignore_eos=True.
+    """
+    return {"ignore_eos": True, "stop_token_ids": [] if ignore_eos else sorted(eos_ids)}
+
+
+def observation_candidate(width: int | None) -> FeatureSpec | None:
+    """Configuration only. Actual support requires an initialized runner."""
+    if width is None or os.environ.get("VLLM_USE_V2_MODEL_RUNNER") != "0":
+        return None
+    return FeatureSpec(width)
 
 
 class VLLMBackend:
@@ -26,16 +43,12 @@ class VLLMBackend:
         self.model_adapter = ModelAdapter(model, max_model_len)
         self.max_model_len = max_model_len
         self.gpu_memory_utilization = gpu_memory_utilization
-        config = self.model_adapter.config
+        self.feature_candidate = observation_candidate(self.model_adapter.metadata.hidden_size)
         self._constraints: set[str] = set()
         self._prefer_decode = False
         self._failed = False
         self.capabilities = BackendCapabilities(
-            model_features=(FeatureSpec(config.hidden_size),)
-            if config.model_type == "qwen2"
-            and config.hidden_size == 1536
-            and os.environ.get("VLLM_USE_V2_MODEL_RUNNER") == "0"
-            else (),
+            observation_unavailable="vLLM engine has not been initialized",
             resident_capacity=resident_capacity,
             sampling=("greedy", "temperature_top_p"),
             structured_outputs=("regex", "choice", "json", "grammar"),
@@ -83,14 +96,6 @@ class VLLMBackend:
         self._scheduler = scheduler
         self._hooks = scheduler.vbl_hooks
         from vllm.v1.core.sched.output import SchedulerOutput
-
-        self._observations_supported = (
-            hasattr(SchedulerOutput, "vbl_observe")
-            and not scheduler.use_v2_model_runner
-            and scheduler.parallel_config.world_size == 1
-        )
-        if not self._observations_supported:
-            self.capabilities = replace(self.capabilities, model_features=())
         from vllm.v1.kv_cache_interface import FullAttentionSpec
 
         groups = scheduler.kv_cache_manager.kv_cache_config.kv_cache_groups
@@ -99,6 +104,19 @@ class VLLMBackend:
             raise CapabilityError(
                 "v0.3 admission currently supports single-group full-attention KV"
             )
+        try:
+            features, reason = observation_support(
+                self.feature_candidate, self._engine.engine_core.engine_core, SchedulerOutput
+            )
+        except Exception:
+            self.shutdown()
+            raise
+        self.capabilities = replace(
+            self.capabilities,
+            model_features=features,
+            sample_recovery=bool(features),
+            observation_unavailable=reason,
+        )
         self._block_size = scheduler.block_size
         self._block_capacity = scheduler.kv_cache_manager.block_pool.get_num_free_blocks()
 
@@ -143,7 +161,7 @@ class VLLMBackend:
             top_p=request.top_p,
             seed=request.seed,
             max_tokens=cap,
-            ignore_eos=request.ignore_eos,
+            **termination_options(self.model_adapter.eos_ids, request.ignore_eos),
             structured_outputs=structured,
         )
         rid = self._engine.add_request(
@@ -162,7 +180,7 @@ class VLLMBackend:
             self._gate.finish(qid, Reason.ERROR)
 
     def observe(self, rows: tuple[FeatureRequest, ...]) -> FeatureBatch:
-        if not self._observations_supported or not self.capabilities.model_features or self._failed:
+        if not self.capabilities.sample_recovery or self._failed:
             raise CapabilityError("observation requires patched local single-GPU V1 worker")
         hooks = self._hooks
         ids = [self._states[r.query_id][0] for r in rows]
@@ -193,7 +211,7 @@ class VLLMBackend:
             return hooks.view(
                 rows,
                 ids,
-                self.capabilities.model_features[0].width,
+                self.capabilities.model_features[0],
                 hits,
                 hooks.observed_inputs - start,
             )
@@ -276,6 +294,12 @@ class VLLMBackend:
             self.release(qid)
         if self._engine is not None:
             self._engine.engine_core.shutdown()
+            self.capabilities = replace(
+                self.capabilities,
+                model_features=(),
+                sample_recovery=False,
+                observation_unavailable="vLLM engine has been shut down",
+            )
             self._engine = None
             self._scheduler = None
             self._gate = None

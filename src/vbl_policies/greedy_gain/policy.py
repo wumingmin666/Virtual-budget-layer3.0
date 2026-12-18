@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 
-from ..common.initial import INITIAL_SOURCE, initial_options, observed_fixed, validate_batch
+from ..common.initial import initial_requirement, observed_fixed, validate_batch
 from ..common.numeric import check_vector
-from ..common.scheduling import positive
+from ..common.scheduling import candidate_step, positive
 from ..preparation import PolicyBatch, PreparedPolicy
 from .predictor import GreedyGainPredictor
-from .protocol import protocol
 
 
 def allocate(
@@ -48,15 +46,24 @@ def allocate(
     return {k: n * window for k, n in steps.items()}
 
 
+def _step(interval, cap, window, allocation_step):
+    if window is not None and allocation_step is not None:
+        raise ValueError("choose allocation_step or legacy window")
+    return candidate_step(interval, allocation_step if window is None else window, cap)
+
+
 class GreedyGainPolicy:
     needs_prompt = True
-    feature_source = INITIAL_SOURCE
 
-    def __init__(self, model: GreedyGainPredictor, window: int = 16):
+    def __init__(
+        self,
+        model: GreedyGainPredictor,
+        window: int | None = None,
+        allocation_step: int | None = None,
+    ):
+        self.feature_requirement = initial_requirement(model)
         self.model = model
-        self.window = positive(window, "window")
-        if model.interval != window:
-            raise ValueError("training interval differs from greedy window")
+        self.window = _step(model.interval, model.cap, window, allocation_step)
 
     def prepare(self, batch: PolicyBatch) -> PreparedPolicy:
         validate_batch(batch, self.model.cap, self.window)
@@ -65,27 +72,11 @@ class GreedyGainPolicy:
 
         def solve(predictions: list[tuple[float, ...]]) -> dict[str, int]:
             curves = {
-                m.query_id: v[: 1 + m.hard_cap // self.window]
+                m.query_id: v[
+                    : 1 + m.hard_cap // self.model.interval : self.window // self.model.interval
+                ]
                 for m, v in zip(batch.members, predictions, strict=True)
             }
             return allocate(curves, batch.budget, self.window)
 
         return observed_fixed(batch, "greedy_gain", self.model.batch_success, solve)
-
-
-def load(
-    checkpoint: Path, window: int = 16, *, model_sha256: str | None = None
-) -> GreedyGainPolicy:
-    return GreedyGainPolicy(GreedyGainPredictor(checkpoint, model_sha256), window)
-
-
-def prepare_options(cfg, meta, model_dir, model_sha, options, generation_protocol):
-    if meta.get("forecast_protocol") != protocol(cfg):
-        raise ValueError("GreedyGain task, generation or scoring protocol mismatch")
-    window = positive(options.get("window", 16), "window")
-    cap = cfg["workflow"]["reasoning_hard_cap"]
-    if window != meta["interval"] or not window <= cap <= meta["hard_cap"]:
-        raise ValueError("GreedyGain window or cap outside trained grid")
-    if min(cfg["reasoning_budgets_per_query"]) < window:
-        raise ValueError("need at least one window per request")
-    return initial_options(cfg, meta, model_sha)

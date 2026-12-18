@@ -3,7 +3,9 @@
 import hashlib
 import json
 
-FEATURE = "post_norm_last_valid_bf16_v1"
+from vbl.models import LAST_HIDDEN
+
+FEATURE = LAST_HIDDEN
 
 
 def protocol(cfg):
@@ -14,6 +16,7 @@ def protocol(cfg):
         task=cfg["task"],
         evaluation=cfg["evaluation"],
         workflow=workflow,
+        output_protocol=cfg["model"].get("output_protocol", {"mode": "plain"}),
         backend=cfg["model"]["backend"],
         dtype=cfg["model"]["dtype"],
     )

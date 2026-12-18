@@ -1,7 +1,9 @@
 import hashlib
 import json
 
-FEATURE = "post_norm_last_valid_bf16_v1"
+from vbl.models import LAST_HIDDEN
+
+FEATURE = LAST_HIDDEN
 
 
 def fingerprint(value):

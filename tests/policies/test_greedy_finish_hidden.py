@@ -216,3 +216,38 @@ def test_diagnostics_follow_actual_question_and_batch_counts(tmp_path):
     for n, size in ((4, 2), (5, 3)):
         with pytest.raises(ValueError, match="batching"):
             cell_outcomes(tmp_path, n, size)
+
+
+def test_diagnostics_use_manifest_budget_and_seed(tmp_path, monkeypatch):
+    import numpy as np
+
+    from tools.policies.greedy_finish import diagnostics
+
+    run = tmp_path / "run"
+    (run / "report").mkdir(parents=True)
+    cfg = dict(
+        dataset={"split": "test", "samples": 2},
+        batch_size=2,
+        reasoning_budgets_per_query=[80],
+        seeds=[7],
+    )
+    write(run / "manifest.json", dict(setting=cfg, layout="runs", setting_sha256="s"))
+    methods = (*diagnostics.CONTROLS, diagnostics.TREATMENT)
+    counts = dict(natural_eos=0, correct=0, reasoning_tokens=0, forced=0)
+    report = dict(
+        status="complete",
+        setting_sha256="s",
+        runs=[{} for _ in methods],
+        limit=None,
+        methods={name: {"checkpoint": "id"} for name in methods},
+        groups={"80": {name: counts for name in methods}},
+    )
+    write(run / "report/summary.json", report)
+
+    def outcomes(folder, questions, batch_size):
+        assert folder.parts[-2:] == ("budget-80", "seed-7")
+        assert questions == batch_size == 2
+        return ["a", "b"], np.zeros((questions, 5))
+
+    monkeypatch.setattr(diagnostics, "cell_outcomes", outcomes)
+    assert list(diagnostics.paired_results(tmp_path, "id")) == ["80"]

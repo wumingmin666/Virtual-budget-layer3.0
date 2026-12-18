@@ -1,21 +1,23 @@
 {
-  "schema_version": 2,
-  "setting_id": "gsm8k-qwen25-policies-v3",
+  "schema_version": 3,
+  "setting_id": "gsm8k-qwen2.5-1.5b-instruct-final-v1",
   "dataset": "gsm8k",
   "model": "qwen2.5-1.5b-instruct",
   "backend": "vllm",
-  "task": "numeric",
+  "task": "numeric_final",
   "evaluation": "numeric",
   "workflow": "reasoning",
   "batch_size": 32,
-  "reasoning_budgets_per_query": [
-    128,
-    192
-  ],
   "seeds": [
     0,
     1,
     2
   ],
-  "record_level": "basic"
+  "record_level": "basic",
+  "runtime": {
+    "max_model_len": 2048
+  },
+  "workflow_overrides": {
+    "reasoning_hard_cap": 512
+  }
 }

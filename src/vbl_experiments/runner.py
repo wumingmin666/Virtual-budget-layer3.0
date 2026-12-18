@@ -17,7 +17,6 @@ from .config import component_config, generation_protocol, resolve
 from .dataset import load_data
 from .execution import make_task, run_cell
 from .manifest import (
-    DEFAULT,
     ROOT,
     comparison_identity,
     digest,
@@ -32,7 +31,32 @@ from .resources import add_paths, artifact, component, protect_output, roots
 from .validation import validate_cell
 
 
+def feature_source(need, backend, width):
+    """Record static requirements separately from the worker's runtime confirmation."""
+    from vbl.errors import CapabilityError
+
+    if backend != "vllm":
+        raise CapabilityError(f"{backend} does not provide model features in experiments")
+    from vbl.backends.vllm import observation_candidate
+
+    candidate = observation_candidate(width)
+    if candidate is None:
+        raise CapabilityError("need decoder width and patched vLLM with VLLM_USE_V2_MODEL_RUNNER=0")
+    if need.width is None or not need.matches(candidate):
+        raise CapabilityError(f"incompatible predictor requirements {need} for decoder {candidate}")
+    return dict(
+        provider="vllm_v1",
+        boundary=need.boundaries[-1],
+        boundaries=list(need.boundaries),
+        feature=need.name,
+        width=width,
+        dtype=need.dtype,
+        sample_recovery=need.sample_recovery,
+    )
+
+
 def factories_for(cfg, paths, model_sha):
+    decoder = None
     factories = {}
     info = {}
     training_set = None
@@ -88,9 +112,14 @@ def factories_for(cfg, paths, model_sha):
         elif version_id is not None:
             raise ValueError("unexpected predictor")
         factories[name] = build_factory(name, checkpoint=checkpoint, **extra, **options)
-        source = getattr(factories[name], "feature_source", None)
-        if source is not None:
-            item["feature_source"] = dict(source)
+        need = getattr(factories[name], "feature_requirement", None)
+        if need is not None:
+            from vbl.models import ModelAdapter
+
+            model = cfg["model"]
+            if decoder is None:
+                decoder = ModelAdapter(model["path"], model["max_model_len"]).metadata
+            item["feature_source"] = feature_source(need, model["backend"], decoder.hidden_size)
         info[name] = item
     return factories, info
 
@@ -191,7 +220,9 @@ def preview(cfg, paths):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--config", type=Path, default=DEFAULT)
+    p.add_argument("--config", type=Path, required=True)
+    p.add_argument("--methods", nargs="+", help="subset of configured policy IDs in matrix order")
+    p.add_argument("--budgets", nargs="+", type=int, help="reasoning tokens per query")
     p.add_argument("--output", type=Path)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--check", action="store_true")
@@ -208,7 +239,23 @@ def main():
     paths = roots(vars(args))
     if args.formal and args.limit is not None:
         p.error("--limit is restricted to development")
-    cfg = resolve(args.config, paths, "test" if args.formal else "development")
+    cfg = resolve(
+        args.config, paths, "test" if args.formal else "development", budgets=args.budgets
+    )
+    if args.methods is not None:
+        selected = set(args.methods)
+        if len(selected) != len(args.methods):
+            p.error("duplicate method in --methods")
+        unknown = selected.difference(entry["policy"] for entry in cfg["methods"])
+        if unknown:
+            p.error(f"methods not in configured matrix: {sorted(unknown)}")
+        cfg["methods"] = [entry for entry in cfg["methods"] if entry["policy"] in selected]
+    print(
+        "effective limits",
+        cfg["limit_sources"],
+        cfg["model"]["max_model_len"],
+        cfg["workflow"]["reasoning_hard_cap"],
+    )
     cfg["edition"] = EDITION
     if args.formal and cfg["model"]["backend"] == "fake":
         p.error("Fake is restricted to development")
@@ -228,6 +275,10 @@ def main():
         preview(cfg, paths)
         return
     batches, refs = load_data(cfg)
+    if not fake:
+        from .limits import check_run_context
+
+        check_run_context(cfg, batches)
     files = {} if fake else model_files(Path(model["path"]))
     factories, info = factories_for(cfg, paths, fingerprint(files))
     deps = (

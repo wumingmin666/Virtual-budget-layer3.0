@@ -17,6 +17,8 @@
 
 **首版验证范围**为本项目固定的 vLLM 0.31.0 补丁、V1 GPUModelRunner、Qwen2.5-1.5B-Instruct、BF16、单卡单进程、同步 eager、单组全注意力 KV、`n=1`，关闭前缀缓存、投机解码和异步调度。观测首批支持普通文本推理、贪心与按请求设种子的温度及 top-p 采样。强制作答仍由独立 Query 走现有受约束生成流程。分布式执行、混合模式批次、任意中间层、训练轨迹导出和其他后端的原生观测留待单独评估。
 
+**当前能力判定**见[模型兼容性与验收](../guides/model-compatibility.md)。模型类型和示例维度不作为准入条件。配置只提供候选宽度，引擎启动后依据实际 Worker 判定能否观测和恢复采样。接入新架构仍需独立验证末位向量语义。
+
 这里的单模型指**线上同一生成引擎只有一份基础权重，每个请求只有一份生成 KV**。策略各自拥有预测头、训练集派生物和预测缓存。离线提取训练特征仍可在独立进程使用 Transformers。方案 D 不改变训练目标，也不保证原有权重无需校准。
 
 ## 2. 现状与改动边界
@@ -40,7 +42,7 @@ $$
 h_a=\operatorname{Backbone}(X,y_1,\ldots,y_a)[P+a-1].
 $$
 
-索引从 0 开始，位置取最后有效 Token，特征取最终 RMSNorm 后、LM Head 前。首版语义版本沿用 `post_norm_last_valid_bf16_v1`。对本地 Qwen 模型，单行是 1,536 维 BF16。若实际模板、分词器、模型、特征位置或精度不匹配，加载或观测时应拒绝使用。
+索引从 0 开始，位置取最后有效 Token，特征取最终归一化后、LM Head 前。首版语义版本沿用 `post_norm_last_valid_bf16_v1`。对本地 Qwen 模型，单行是 1,536 维 BF16。若实际模板、分词器、模型、特征位置或精度不匹配，加载或观测时应拒绝使用。
 
 设 $L=P+a$ 为已知序列长度，$C$ 为后端**已经确认完成**的 Backbone 输入长度。vLLM 会在派发时预先推进 `num_computed_tokens`，因此必须等 Worker 完成、Scheduler 对账、请求仍有效后再发布状态。单看计数相等无法证明向量可用。
 
@@ -233,7 +235,7 @@ Worker 输出历史、InputBatch 的下一输入位置、Scheduler 的已知序�
 
 ### 初始预测的接入
 
-[初始观测辅助函数](../../src/vbl_policies/common/initial.py)校验注册顺序、已提交长度 0、实际输入末位、BF16 与向量宽度。三个方法分别加载各自的 CPU 预测头，将一次整批的隔离向量移到 CPU 计算。GreedyFinish 会话保存初始分布，后续只用账本与事件更新优先级。KnapsackFinish 与 GreedyGain 在首个成功计划内确定配额。观测耗时、预测耗时和求解耗时单列。离线训练仍使用各方法的 `training/encoder.py`，运行路径不导入该模块。
+[初始观测辅助函数](../../src/vbl_policies/common/initial.py)校验注册顺序、已提交长度 0、实际输入末位、BF16 与向量宽度。三个方法分别加载各自的 CPU 预测头，将一次整批的隔离向量移到 CPU 计算。GreedyFinish 会话保存初始分布，后续只用账本与事件更新优先级。KnapsackFinish 与 GreedyGain 在首个成功计划内确定配额。观测耗时、预测耗时和求解耗时单列。离线训练时，三种初始方法和三种 Live 方法使用[同一离线提取函数](../../src/vbl_policies/common/hidden.py)，在各自的准备流程中选取不同位置。运行路径不导入该模块。
 
 ### LiveFinish 接入示例
 

@@ -11,7 +11,13 @@ from vbl.errors import CapabilityError
 from vbl_datasets import GSM8KAdapter, JsonlAdapter
 from vbl_evaluation import Evaluator
 from vbl_tasks import NumericTask
-from vbl_workflows import AnswerBudget, ReasoningWorkflow, RunWriter, ScriptedModelAdapter
+from vbl_workflows import (
+    AnswerBudget,
+    OutputProtocol,
+    ReasoningWorkflow,
+    RunWriter,
+    ScriptedModelAdapter,
+)
 
 DATA = Path(__file__).parents[2] / "examples" / "data"
 
@@ -38,7 +44,12 @@ def test_workflow_backend(workflow_engine, mode, tmp_path):
     task = NumericTask.boxed()
     data = [GSM8KAdapter(DATA / "gsm8k_sample.jsonl"), JsonlAdapter(DATA / "custom_sample.jsonl")]
     wf = ReasoningWorkflow(
-        runtime, adapter, task, answer_budget=AnswerBudget.guaranteed(16), finalization_mode=mode
+        runtime,
+        adapter,
+        task,
+        output_protocol=OutputProtocol(),
+        answer_budget=AnswerBudget.guaranteed(16),
+        finalization_mode=mode,
     )
     for dataset in data:
         batch = next(dataset.iter_batches(2))

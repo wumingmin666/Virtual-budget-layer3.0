@@ -1,4 +1,4 @@
-"""Opt-in contract for the single-process Qwen V1 worker."""
+"""Opt-in contract for the single-process V1 worker."""
 
 import os
 from contextlib import contextmanager
@@ -305,7 +305,9 @@ def test_real_workflow(engine):
     rt, b = engine
 
     def allocation(ctx):
-        assert ctx.features.values.shape == (2, 1536)
+        width = b.model_adapter.metadata.hidden_size
+        assert b.capabilities.sample_recovery and b.capabilities.model_features[0].width == width
+        assert ctx.features.values.shape == (2, width)
         x, y = ctx.snapshot.queries
         return {x: 2, y: 0}
 

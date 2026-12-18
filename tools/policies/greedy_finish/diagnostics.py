@@ -18,8 +18,6 @@ from vbl_policies.greedy_finish.training.labels import targets
 
 CONTROLS = ("fixed", "round_robin")
 TREATMENT = "greedy_finish"
-SEEDS = (0, 1, 2)
-RATES = (128, 192)
 
 
 def validate_samples(folder, source=None, config=None):
@@ -83,17 +81,17 @@ def validate_samples(folder, source=None, config=None):
     return dict(splits=counts, calibration=calibration)
 
 
-def replay_results(root, checkpoint, draws, questions):
+def replay_results(root, checkpoint, draws, questions, rates, batch_size):
     results = []
     for capacity, quanta in [(32, [8, 16, 32]), (2, [16])]:
-        for rate in RATES:
+        for rate in rates:
             for q in quanta:
                 body = read(root / f"replay-{capacity}-{rate}-{q}.json")
                 if (
                     body["checkpoint"] != checkpoint
                     or body["questions"] != questions
                     or body["draws"] != draws
-                    or body["batch_size"] != 32
+                    or body["batch_size"] != batch_size
                     or body["capacity"] != capacity
                 ):
                     raise ValueError("invalid replay")
@@ -166,24 +164,25 @@ def paired_results(root, checkpoint):
     report = read(root / "run/report/summary.json")
     manifest = read(root / "run/manifest.json")
     cfg = manifest["setting"]
+    rates, seeds = cfg["reasoning_budgets_per_query"], cfg["seeds"]
     questions, batch_size = cfg["dataset"]["samples"], cfg["batch_size"]
     if (
         report["status"] != "complete"
         or manifest["layout"] != "runs"
         or cfg["dataset"]["split"] != "test"
         or report["setting_sha256"] != manifest["setting_sha256"]
-        or len(report["runs"]) != len(RATES) * len(SEEDS) * (1 + len(CONTROLS))
+        or len(report["runs"]) != len(rates) * len(seeds) * (1 + len(CONTROLS))
         or report["limit"] is not None
         or report["methods"][TREATMENT]["checkpoint"] != checkpoint
     ):
         raise ValueError("incomplete or mismatched test comparison")
     outputs = {}
     ordered = None
-    for rate in RATES:
+    for rate in rates:
         matrices = {}
         for name in (*CONTROLS, TREATMENT):
             cells = []
-            for seed in SEEDS:
+            for seed in seeds:
                 keys, data = cell_outcomes(
                     root / f"run/runs/{name}/budget-{rate}/seed-{seed}", questions, batch_size
                 )
@@ -220,12 +219,15 @@ if __name__ == "__main__":
         meta = read(model_dir / "predictor.json")["metadata"]
         if meta["smoke"]:
             raise ValueError("use --training-only for smoke diagnostics")
+        setting = read(args.root / "run/manifest.json")["setting"]
         result.update(
             replay=replay_results(
                 args.root,
                 checkpoint,
                 meta["samples_per_question"],
                 len(meta["partition"]["replay"]),
+                setting["reasoning_budgets_per_query"],
+                setting["batch_size"],
             ),
             paired=paired_results(args.root, checkpoint),
             scheduling=scheduling_results(args.root),

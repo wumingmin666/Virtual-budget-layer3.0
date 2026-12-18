@@ -10,18 +10,20 @@ from vbl.backends import FakeBackend
 from vbl_experiments.config import resolve
 from vbl_experiments.dataset import load_data
 from vbl_experiments.execution import run_cell
-from vbl_experiments.manifest import DEFAULT, digest, read
+from vbl_experiments.manifest import ROOT, digest, read
 from vbl_tasks import NumericTask
 from vbl_workflows import ScriptedModelAdapter
 
+DEFAULT = ROOT / "experiments/gsm8k/qwen2.5-1.5b-instruct/main.json"
+
 
 def test_main_matrix_and_validation(tmp_path):
-    cfg = resolve(DEFAULT)
+    cfg = resolve(DEFAULT, budgets=[128, 192])
     assert cfg["seeds"] == [0, 1, 2]
     assert cfg["reasoning_budgets_per_query"] == [128, 192]
     assert cfg["workflow"]["answer_sampling"]["temperature"] == 0
     assert cfg["workflow"]["answer_budget"] == {"mode": "guaranteed", "max_tokens": 16}
-    assert cfg["task"]["contract"] == "numeric_boxed@1"
+    assert cfg["task"]["contract"] == "numeric_final@1"
     path = tmp_path / "experiment.json"
     path.write_text(
         json.dumps(
@@ -35,7 +37,7 @@ def test_main_matrix_and_validation(tmp_path):
             {
                 **read(DEFAULT),
                 "base": str(DEFAULT.parent / read(DEFAULT)["base"]),
-                "reasoning_budgets_per_query": [300],
+                "reasoning_budgets_per_query": [600],
             }
         )
     )
@@ -44,7 +46,7 @@ def test_main_matrix_and_validation(tmp_path):
 
 
 def test_fixed_cell_and_offline_analysis(tmp_path):
-    cfg = resolve(DEFAULT)
+    cfg = resolve(DEFAULT, budgets=[128, 192])
     data = tmp_path / "tiny.jsonl"
     data.write_text('{"question":"test","answer":"#### 5"}\n' * 3)
     cfg["dataset"].update(path=str(data), samples=3, sha256=digest(data), dataset_id="tiny")

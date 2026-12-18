@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT = ROOT / "experiments/gsm8k/qwen2.5-1.5b-instruct/fixed/run.json"
 
 
 def read(path):
@@ -28,26 +27,45 @@ def digest(path):
 
 def model_files(model_dir):
     """Fingerprint weights, tokenizer and generation configuration without loading a model."""
-    required = {"config.json", "tokenizer_config.json"}
-    index = model_dir / "model.safetensors.index.json"
-    if index.is_file():
-        weights = set(read(index)["weight_map"].values())
-    else:
-        weights = {p.name for p in model_dir.glob("*.safetensors")} | {
-            p.name for p in model_dir.glob("*.bin")
-        }
-    files = {p.name for p in model_dir.iterdir() if p.is_file()}
-    if (
-        not weights
-        or not (weights | required) <= files
-        or not files & {"tokenizer.json", "tokenizer.model", "vocab.json"}
+    from vbl.models.metadata import require_generation
+
+    config = model_dir / "config.json"
+    if not config.is_file():
+        raise ValueError(f"missing model config: {model_dir}")
+    require_generation(read(config))
+    files = {p.name: p for p in model_dir.iterdir() if p.is_file()}
+    indexes = ("model.safetensors.index.json", "pytorch_model.bin.index.json")
+    for index in indexes:
+        if index in files:
+            mapping = read(files[index]).get("weight_map")
+            if (
+                not isinstance(mapping, dict)
+                or not mapping
+                or any(
+                    not isinstance(name, str)
+                    or name not in files
+                    or not name.endswith((".bin", ".safetensors"))
+                    for name in mapping.values()
+                )
+            ):
+                raise ValueError(f"missing model weight shards: {index}")
+    tokenizers = {
+        "tokenizer.json",
+        "tokenizer.model",
+        "vocab.json",
+        "vocab.txt",
+        "spiece.model",
+        "sentencepiece.bpe.model",
+    }
+    if not any(n.endswith((".safetensors", ".bin")) for n in files) or not (
+        tokenizers.intersection(files) or any(n.endswith(".tiktoken") for n in files)
     ):
         raise ValueError(f"missing model, weight shards or tokenizer: {model_dir}")
-    return {
-        p.name: digest(p)
-        for p in sorted(model_dir.iterdir())
-        if p.is_file() and p.suffix in (".json", ".safetensors", ".txt", ".model", ".jinja", ".bin")
-    }
+    for template in (model_dir / "chat_templates").glob("*.jinja"):
+        if template.is_file():
+            files[template.relative_to(model_dir).as_posix()] = template
+    suffixes = (".json", ".safetensors", ".txt", ".model", ".jinja", ".bin", ".tiktoken")
+    return {name: digest(path) for name, path in sorted(files.items()) if path.suffix in suffixes}
 
 
 def fingerprint(value: object) -> str:

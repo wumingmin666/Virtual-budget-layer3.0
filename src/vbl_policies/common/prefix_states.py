@@ -9,9 +9,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import torch
-from torch.nn.utils.rnn import pad_sequence
 
-from vbl.models import LAST_HIDDEN
+from .feature_identity import verified_feature
+from .hidden import hidden_rows, load_backbone
 
 
 @dataclass
@@ -55,16 +55,11 @@ def examples(rows, meta):
 @torch.inference_mode()
 def boundaries(model, paths, step):
     """Flatten in trajectory-major order. Never include a terminal or unobserved state."""
-    ids = [torch.tensor([*p, *t], dtype=torch.long) for p, t in paths]
-    lengths = torch.tensor([len(x) for x in ids], device=model.device)
-    tokens = pad_sequence(ids, batch_first=True).to(model.device)
-    mask = torch.arange(tokens.shape[1], device=model.device)[None, :] < lengths[:, None]
-    hidden = model(input_ids=tokens, attention_mask=mask.long(), use_cache=False).last_hidden_state
+    sequences = [[*p, *t] for p, t in paths]
     indices = [
         (i, len(p) + a - 1) for i, (p, t) in enumerate(paths) for a in range(0, len(t), step)
     ]
-    row, position = torch.tensor(indices, device=hidden.device).unbind(1)
-    return hidden[row, position].to(device="cpu", dtype=torch.bfloat16)
+    return hidden_rows(model, sequences, indices)
 
 
 def digest(path: Path) -> str:
@@ -78,17 +73,17 @@ def digest(path: Path) -> str:
 def extract_groups(groups, meta, model_dir, folder, batch_size, *, readonly=False):
     model = None
     result = {}
-    width = json.loads((model_dir / "config.json").read_text())["hidden_size"]
+    spec = verified_feature(meta)
+    width = spec.width
     meta["cache_sha256"] = {}
     for split, rows in groups.items():
         paths, age, remaining, eos = examples(rows, meta)
         key = [
-            LAST_HIDDEN,
+            spec.identity(),
             meta["model_sha256"],
             meta["source_sha256"],
             split,
             meta["interval"],
-            width,
         ]
         name = hashlib.sha256(json.dumps(key).encode()).hexdigest()
         path = folder / f"{split}-{name}.bf16"
@@ -97,16 +92,7 @@ def extract_groups(groups, meta, model_dir, folder, batch_size, *, readonly=Fals
             raise ValueError("missing prefix cache checksum")
         if not marker.exists():
             if model is None:
-                from transformers import AutoModel
-
-                model = (
-                    AutoModel.from_pretrained(
-                        model_dir, local_files_only=True, dtype=torch.bfloat16
-                    )
-                    .eval()
-                    .requires_grad_(False)
-                    .to("cuda" if torch.cuda.is_available() else "cpu")
-                )
+                model = load_backbone(model_dir)
             # Stream BF16 rows directly to disk. No full-corpus FP32 or GPU copy.
             with TemporaryDirectory(dir=folder) as tmp:
                 buffer = Path(tmp) / "states.bf16"
@@ -135,7 +121,7 @@ def private_prefixes(groups, context):
     """Grid and draw selection are private even when the underlying tokens coincide."""
     meta = context.meta
     key = dict(
-        feature=LAST_HIDDEN,
+        feature=verified_feature(meta).identity(),
         grid=[meta["hard_cap"], meta["interval"]],
         draws=meta["samples_per_question"],
         model=meta["model_sha256"],

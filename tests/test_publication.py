@@ -19,3 +19,16 @@ def test_version_and_citation(tmp_path, monkeypatch):
     citation.write_text('version: "1.2.2"\nlicense: MIT\n')
     with pytest.raises(SystemExit, match="CITATION"):
         publication.check_tag("v1.2.3rc1")
+
+
+def test_export_to_staging_directory(tmp_path):
+    import subprocess
+    from zipfile import ZipFile
+
+    script = publication.SITE / "export_guide.py"
+    out = tmp_path / "exports"
+    subprocess.run([sys.executable, script, "--output", out], check=True)
+    assert "<html" in (out / "VBL-Runtime-Guide.html").read_text()
+    with ZipFile(out / "VBL-Runtime-Site.zip") as archive:
+        assert archive.testzip() is None
+        assert archive.read("examples.js") == (publication.SITE / "dist/examples.js").read_bytes()

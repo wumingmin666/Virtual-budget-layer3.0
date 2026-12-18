@@ -1,5 +1,7 @@
 """Stateless helpers. Only the calling method can access its own caches."""
 
+from .feature_identity import verified_feature
+
 
 def lengths(rows):
     # Discard generated IDs immediately, including on long raw trajectory streams.
@@ -12,21 +14,35 @@ def lengths(rows):
 
 
 def initial_states(rows, context, encoder_type, feature):
+    import torch
+
     meta = context.meta
     prompts = [(r["sample_id"], r["prompt"]) for r in rows]
     meta["feature_sequences"] = len(prompts)
-    feature_key = dict(feature=feature, model=meta["model_sha256"], prompts=prompts)
+
+    spec = verified_feature(meta)
+    if spec.name != feature:
+        raise ValueError("unexpected prompt feature")
+    feature_key = dict(feature=spec.identity(), model=meta["model_sha256"], prompts=prompts)
+
+    def validate(x):
+        if (
+            x.shape != (len(prompts), spec.width)
+            or x.dtype != torch.bfloat16
+            or not torch.isfinite(x).all()
+        ):
+            raise ValueError("invalid prompt hidden states")
+        return x
 
     def encode():
-        import torch
-
         meta["forward_sequences"] = len(prompts)
-        encoder = encoder_type(context.model_dir, meta["model_sha256"])
+        encoder = encoder_type(context.model_dir)
         size = context.batch_size
         ids = [p for _, p in prompts]
-        return torch.cat([encoder(ids[i : i + size]) for i in range(0, len(ids), size)])
+        return validate(torch.cat([encoder(ids[i : i + size]) for i in range(0, len(ids), size)]))
 
-    return context.tensor("features", "states", feature_key, encode)
+    states, path = context.tensor("features", "states", feature_key, encode)
+    return validate(states), path
 
 
 def finish_data(view, context, params, encoder_type, feature, targets):

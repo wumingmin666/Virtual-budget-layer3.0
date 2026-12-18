@@ -3,24 +3,25 @@ from types import SimpleNamespace
 
 import pytest
 
-from vbl.models import LAST_HIDDEN
+from vbl.models import LAST_HIDDEN, FeatureSpec
 from vbl_policies.live_finish import LiveFinishPredictor, prepare_options
 from vbl_policies.live_finish.protocol import protocol
 
 
-def test_protocol_excludes_budget_and_rejects_runner(monkeypatch):
+def test_protocol_excludes_budget_and_runner_environment(monkeypatch):
     cfg = dict(
         model=dict(backend="vllm", dtype="bfloat16"),
         task={"prompt": "X"},
         workflow=dict(reasoning_sampling={"temperature": 0.7}, reasoning_hard_cap=256),
     )
-    meta = dict(hard_cap=256, forecast_protocol=protocol(cfg))
+    meta = dict(hard_cap=256, model_sha256="sha", forecast_protocol=protocol(cfg))
     monkeypatch.setenv("VLLM_USE_V2_MODEL_RUNNER", "0")
     cfg["workflow"]["reasoning_hard_cap"] = 128
-    assert prepare_options(cfg, meta, None, None, {}, None) == {}
+    assert prepare_options(cfg, meta, None, "sha", {}, None) == {"model_sha256": "sha"}
+    with pytest.raises(ValueError, match="fingerprint"):
+        prepare_options(cfg, meta, None, "other", {}, None)
     monkeypatch.setenv("VLLM_USE_V2_MODEL_RUNNER", "1")
-    with pytest.raises(ValueError, match="vLLM"):
-        prepare_options(cfg, meta, None, None, {}, None)
+    assert prepare_options(cfg, meta, None, "sha", {}, None) == {"model_sha256": "sha"}
     cfg["workflow"]["reasoning_sampling"]["temperature"] = 1
     with pytest.raises(ValueError, match="sampling"):
         prepare_options(cfg, meta, None, None, {}, None)
@@ -32,6 +33,7 @@ def test_boundary_order_and_right_censoring():
 
     class Backbone:
         device = "cpu"
+        config = SimpleNamespace(text_config={"n_embd": 1})
 
         def __call__(self, input_ids, attention_mask, use_cache):
             assert not use_cache
@@ -94,6 +96,8 @@ def test_train_and_deploy_without_backbone(tmp_path):
     )
     meta = dict(
         method_id="live_finish",
+        model_sha256="sha",
+        feature_spec=FeatureSpec(4).identity(),
         hard_cap=8,
         interval=4,
         representation=LAST_HIDDEN,
@@ -105,15 +109,21 @@ def test_train_and_deploy_without_backbone(tmp_path):
     )
     path = tmp_path / "predictor.json"
     path.write_text(json.dumps(dict(metadata=meta, model=spec)))
-    model = LiveFinishPredictor(path)
+    from vbl_policies import build_factory
+
+    with pytest.raises(ValueError, match="fingerprint"):
+        LiveFinishPredictor(path, "wrong")
+    with pytest.raises(ValueError, match="fingerprint"):
+        build_factory("live_finish", checkpoint=path, model_sha256="wrong")
+    model = LiveFinishPredictor(path, "sha")
     first, last = model.predict(features)[0]
     assert 0 <= first <= last <= 1
     with pytest.raises(ValueError, match="hidden"):
         model.predict(features.float())
     (tmp_path / spec["weights"]).write_bytes(b"changed")
     with pytest.raises(ValueError, match="weights changed"):
-        LiveFinishPredictor(path)
+        LiveFinishPredictor(path, "sha")
     spec["schema"] = 1
     path.write_text(json.dumps(dict(metadata=meta, model=spec)))
     with pytest.raises(ValueError, match="schema"):
-        LiveFinishPredictor(path)
+        LiveFinishPredictor(path, "sha")

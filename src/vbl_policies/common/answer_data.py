@@ -77,6 +77,7 @@ def label_endpoints(rows, context):
         task=cfg["task"],
         workflow={k: v for k, v in cfg["workflow"].items() if k != "reasoning_hard_cap"},
         model=meta["model_sha256"],
+        output_protocol=cfg["model"].get("output_protocol", {"mode": "plain"}),
         backend=cfg["model"]["backend"],
     )
     with context.answers.finalizer() as run:

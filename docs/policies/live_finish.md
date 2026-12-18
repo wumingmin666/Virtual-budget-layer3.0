@@ -1,5 +1,7 @@
 # LiveFinish · 动态完成优先
 
+> 预测头输出为 M（逐窗条件完成概率）。M = 训练覆盖上限 H / 预测间隔 W。见[两模型维度表](README.md#预测网格与输出维度)及本方法的 [Qwen](../../configs/predictors/live_finish/qwen2.5-1.5b-instruct.json) 和 [DeepSeek](../../configs/predictors/live_finish/deepseek-r1-distill-qwen-1.5b.json) 配置。下文的 256 / 16 仅用于演示公式与张量形状。
+
 [方法目录](README.md) · [单模型观测架构](../architecture/single-model-hidden-state.md) · [实验指南](../guides/experiments.md)
 
 ## 1. 方法概述
@@ -16,7 +18,7 @@ LiveFinish 在每轮分配前估计每道题还需要多少 Token 才能自然�
 
 ## 2. 问题定义与优化目标
 
-设 `Pᵢ` 为实际输入长度，`aᵢ` 为已提交的推理 Token 数，`Cᵢ` 为单题硬上限，`U` 为推理池当前未分配的余额。预测窗口为 `W`，授权时间片为 `Q`，策略槽位数为 `K`。默认 `W=16`、`Q=16`、`K=32`、`Cᵢ=256`。
+设 `Pᵢ` 为实际输入长度，`aᵢ` 为已提交的推理 Token 数，`Cᵢ` 为单题硬上限，`U` 为推理池当前未分配的余额。预测窗口为 `W`，授权时间片为 `Q`，策略槽位数为 `K`。算例取 `W=16`、`Q=16`、`K=32`、`Cᵢ=256`。
 
 对仍在推理的请求，令 $s_{i,a}$ 表示实际 Prompt、Query 和已经提交的前 $a$ 个输出。$R_i$ 是从这里继续生成到首次自然 EOS 所需的 Token 数，含 EOS 本身。完成曲线为
 
@@ -63,6 +65,8 @@ selected = 正跨度项按完成概率、跨度和批内顺序排序后的前 K 
 
 ## 4. Predictor 设计
 
+输入宽度 `D` 取自[文本模型元数据](../guides/model-compatibility.md)。以下 1,536 维和参数量以 Qwen2.5-1.5B-Instruct 为例。更换模型时，首层输入随 `D` 调整，输出仍由本方法的预测目标与窗口决定。即使宽度相同，模型指纹改变也须重新训练。
+
 ### 当前 Hidden State 的位置
 
 采用 `post_norm_last_valid_bf16_v1`，即基础模型最后一层最终归一化之后、词表投影之前的最后一个有效向量。位置从 0 开始。
@@ -91,7 +95,7 @@ $$
 
 ### 5.1 数据和特征
 
-[训练配置](../../configs/predictors/live_finish/qwen2.5-1.5b-instruct.json)指定选取范围，题目划分沿用公共 GSM8K 清单。正式配置为训练 6,000 题、验证 700 题。验证 ID 排序后前 400 题选模，后 300 题预留回放。每题 20 条独立采样轨迹，共 134,000 条。每条轨迹只采一次完整推理，中间状态沿用本轨迹后续结果。温度 0.7，top_p 0.95，公共根种子 1301，单题最多 256 Token，遇 EOS 停止。采集不补答、不评分。
+[训练配置](../../configs/predictors/live_finish/qwen2.5-1.5b-instruct.json)指定选取范围，题目划分沿用公共 GSM8K 清单。正式配置为训练 6,000 题、验证 700 题。验证 ID 排序后前 400 题选模，后 300 题预留回放。每题 20 条独立采样轨迹，共 134,000 条。每条轨迹只采一次完整推理，中间状态沿用本轨迹后续结果。温度 0.7，top_p 0.95，公共根种子 1301，Qwen 原始上限 1024 Token，遇 EOS 停止。采集不补答、不评分。
 
 每题保留实际 Prompt IDs。每条轨迹保留采样种子、生成 IDs、长度和自然 EOS 标记。采集异常不能当成正常截断。训练只处理训练题和选模题。离线用冻结模型做右填充、带掩码的因果前向，在 `a=0,16,…,240` 中取所有严格小于轨迹长度的位置。取值为 `P+a−1`，不读入未来 Token。每条轨迹最多贡献 16 个前缀，起点按 20 条后续结果分别参与损失。
 
@@ -99,7 +103,7 @@ $$
 
 ### 5.2 标签与损失
 
-[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_finish/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。生存监督由轨迹的实际长度和 EOS 即时计算，无需保存额外评分文件。修改间隔、可见长度或条数会重新准备前缀缓存。
+生存监督由轨迹的实际长度和 EOS 即时计算，无需保存额外评分文件。修改间隔、可见长度或条数会重新准备前缀缓存。
 
 | 已生成 | 最终观测 | 从当前状态起的有效窗口标签 |
 |---:|---|---|
@@ -134,7 +138,7 @@ $$
 
 | 入口 | 职责 |
 |---|---|
-| [工厂](../../src/vbl_policies/live_finish/factory.py)、[协议](../../src/vbl_policies/live_finish/protocol.py) | 检查预测分布、执行环境和覆盖范围。统一实验入口另验模型指纹和权重归属 |
+| [工厂](../../src/vbl_policies/live_finish/factory.py)、[协议](../../src/vbl_policies/live_finish/protocol.py) | 检查模型指纹、预测协议、执行环境和覆盖范围。加载时核验权重归属与特征规格 |
 | [策略](../../src/vbl_policies/live_finish/policy.py)、[滚动调度](../../src/vbl_policies/common/rolling.py)、[求解器](../../src/vbl_policies/common/optimization.py) | 声明观测、管理批内曲线、生成网格、求解与授权 |
 | [网络](../../src/vbl_policies/live_finish/predictor/model.py)、[推断](../../src/vbl_policies/live_finish/predictor/inference.py) | 读取并校验生存预测头、计算累计曲线 |
 | [准备](../../src/vbl_policies/live_finish/training/__init__.py)、[前缀提取](../../src/vbl_policies/common/prefix_states.py)、[训练器](../../src/vbl_policies/live_finish/training/trainer.py) | 选取共享轨迹并核对题序，提取边界状态，训练和选模 |
@@ -142,30 +146,18 @@ $$
 
 ### 7.1 环境与正式入口
 
-从项目根目录运行。先按[后端指南](../guides/backend.md#5-在同一请求上读取隐藏状态)准备补丁版 vLLM 和对应模型。以下为正式命令。
+按[公共步骤](README.md#训练与接入)准备本方法的独立权重。先预览 Qwen 对照配置，预算仅供演示。
 
 ```bash
-export PYTHONPATH=.deps/vllm:src HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
-export VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0
-export VLLM_USE_FLASHINFER_SAMPLER=0
-py=.venv/bin/python
-x=experiments/gsm8k/qwen2.5-1.5b-instruct
-lf="$x/live_finish"
-# 公共版本只采集一次，已有匹配版本时跳过下一行
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
-"$py" scripts/train.py --config "$lf/train.json"
-"$py" scripts/run.py --config "$lf/run.json" --formal --check
-"$py" scripts/run.py --config "$lf/run.json" --formal --record-level decision
+PYTHONPATH=src python3 scripts/run.py --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --methods fixed round_robin live_finish --budgets 128 192 --preview
 ```
-
-[运行矩阵](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_finish/run.json)包括 LiveFinish、RoundRobin 和 Fixed。默认版本 `study-1`。部署需要同一版本的 `predictor.json` 和 `head.safetensors`，选模记录在 `selection.json`。旧 Token 统计预测头及缺少生成 IDs 的轨迹不能使用。平均预算 128 和 192 共用权重。可以降低推理硬上限，尾部非整窗不预测。超过训练覆盖范围、修改模型、模板、推理采样或网格时要匹配相应训练产物。
 
 ### 7.2 调整调度与诊断
 
 在实验副本的 `methods` 中设置以下条目即可单独测试 32 Token 时间片。`quantum` 必须是预测窗口的正整数倍。`capacity` 限制当轮授权题数，等待请求仍占用后端驻留容量。
 
 ```json
-{"policy":"live_finish","predictor_version":"study-1","options":{"quantum":32,"capacity":32}}
+{"policy":"live_finish","predictor_version":"final-1","options":{"quantum":32,"capacity":32}}
 ```
 
 默认 `cache_predictions=true`。关闭后会重新请求每个可行前缀，后端仍可命中待采样向量。`basic` 只保留汇总。`decision` 或 `trace` 记录轮次，`planned` 是规划跨度，`grants` 需与成功的 `plan_applied` 对照。补答和评分在本批推理结束后产生。

@@ -17,7 +17,9 @@ from vbl_policies.live_gain import LiveGainPolicy
 class Observed(FakeBackend):
     def __init__(self):
         super().__init__()
-        self.capabilities = replace(self.capabilities, model_features=(FeatureSpec(2),))
+        self.capabilities = replace(
+            self.capabilities, sample_recovery=True, model_features=(FeatureSpec(2),)
+        )
         self.reads = []
 
     def observe(self, rows):
@@ -35,12 +37,22 @@ class Controlled:
         return [[0.9 if a == 0 and k == "a" else 0.8 if k == "b" else 0.7] * 4 for k, a in values]
 
 
-def replay(cache=True, budget=64, model=None, conflict=False, quantum=16, method=LiveFinishPolicy):
+def replay(
+    cache=True,
+    budget=64,
+    model=None,
+    conflict=False,
+    quantum=16,
+    method=LiveFinishPolicy,
+    allocation_step=None,
+):
     backend = Observed()
     if method is LiveGainPolicy and model is None:
         model = Controlled()
         model.predict = lambda values: [[0, *row] for row in Controlled().predict(values)]
-    factory = method(model or Controlled(), quantum, 1, cache_predictions=cache)
+    factory = method(
+        model or Controlled(), quantum, 1, cache_predictions=cache, allocation_step=allocation_step
+    )
     members = tuple(Member(k, k, 64, (1, 2, 3)) for k in "ab")
     prepared = factory.prepare(PolicyBatch(members, budget, 256))
     assert not prepared.track_prefixes
@@ -128,3 +140,12 @@ def test_grid_and_position(monkeypatch):
     monkeypatch.setattr(Observed, "observe", off_by_one)
     with pytest.raises(ValueError, match="misaligned"):
         replay()
+
+
+@pytest.mark.parametrize("method", [LiveFinishPolicy, LiveCorrectPolicy, LiveGainPolicy])
+def test_coarse_plan_short_grant(method):
+    _, rounds, snapshot = replay(method=method, allocation_step=32, quantum=16)
+    assert rounds[0]["planned"] == {"a": 32, "b": 32}
+    assert rounds[0]["grants"] == {"a": 16}
+    assert all(n % 32 == 0 for row in rounds for n in row["planned"].values())
+    assert snapshot.consumed + snapshot.unallocated == 64

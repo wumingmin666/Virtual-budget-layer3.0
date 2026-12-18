@@ -6,7 +6,7 @@
 
 同一数据集、模型和生成协议下，Experiment 采集一次完整的原始推理轨迹。各方法只读选取所需的题目和生成记录，自行提取 Hidden States、执行补答、评分、构造标签、训练并发布 Predictor。方法间可以复用无状态函数，**跨方法共享的数据产物仅限原始轨迹**。
 
-以 GSM8K 和 Qwen2.5-1.5B-Instruct 为例，训练 6,000 题、验证 700 题，每题生成 20 次，最多生成 256 个 Token。六个方法都使用这批数据时，基础生成量由 804,000 条降为 134,000 条，减少约 83.3%。这只计算基础轨迹条数。两种 Gain 方法分别补答，三个 Live 方法分别提取前缀特征，GPU 总耗时需另行测量。
+以 GSM8K 和 Qwen2.5-1.5B-Instruct 为例，训练 6,000 题、验证 700 题，每题生成 20 次，最多生成 1024 个 Token。六个方法都使用这批数据时，基础生成量由 804,000 条降为 134,000 条，减少约 83.3%。这只计算基础轨迹条数。两种 Gain 方法分别补答，三个 Live 方法分别提取前缀特征，GPU 总耗时需另行测量。
 
 ```mermaid
 flowchart TD
@@ -32,14 +32,14 @@ VBL Core、预算账本、单模型在线观测、调度规则和后端补丁沿
 |---|---|
 | `configs/datasets/gsm8k.json`、`configs/datasets/gsm8k/v1.manifest.json` | 数据来源、分区、样本数、文件摘要和正式训练题集身份 |
 | `configs/models/*.json`、`configs/backends/*.json` | 基础模型、精度、上下文长度与引擎资源 |
-| `configs/tasks/numeric.json` | 输入模板和系统提示词策略影响采集。补答指令、答案解析规则只影响使用它们的衍生步骤 |
+| `configs/tasks/numeric_final.json` | 输入模板和系统提示词策略影响采集。补答指令、答案解析规则只影响使用它们的衍生步骤 |
 | `configs/sampling/reasoning.json` | 基础生成的温度、Top-p、EOS 行为，公共采集与正式推理使用同一份定义 |
 | `configs/workflows/reasoning.json` | 引用生成配置，继续管理正式推理上限、补答预算、补答方式和采样参数 |
 | `<exp>/base.json` | 选定数据、模型、后端、Task 和 Workflow。实验预算档位、测试种子、记录粒度不参与原始采样 |
 | `<exp>/collect.json` | 指定共享轨迹版本、采集题数、每题生成次数、采集上限、根种子和引擎 |
-| `<exp>/<method>/train.json` | 指定读取哪个轨迹版本、使用哪份方法配置、发布哪个权重版本 |
+| `<exp>/train/<method>.json` | 指定读取哪个轨迹版本、使用哪份方法配置、发布哪个权重版本 |
 | `configs/predictors/<method>/<model>.json` | 方法使用的轨迹数和长度、预测间隔、特征、网络和训练参数 |
-| `configs/policies/<method>.json`、`<exp>/<method>/run.json`、`<exp>/main.json` | 调度参数、权重引用与正式对比，不触发离线采集 |
+| `configs/policies/<method>.json`、`<exp>/main.json` | 调度参数、权重引用与正式对比，不触发离线采集 |
 
 采集命令 `--version` 命名原始库。训练命令的 `--source-version` 选择原始库，`--version` 命名预测器。运行配置中的 `predictor_version` 只选择已发布的预测器。三个步骤分别解析配置，防止混淆来源与训练输出。
 
@@ -54,13 +54,13 @@ VBL Core、预算账本、单模型在线观测、调度规则和后端补丁沿
 ```text
 artifacts/
 ├── trajectories/gsm8k/qwen2.5-1.5b-instruct/
-│   ├── .raw-v1.pending/                # 采集中，私有分片和进度
-│   ├── raw-v1/                         # 校验后只读发布
+│   ├── .final-v1.pending/                # 采集中，私有分片和进度
+│   ├── final-v1/                         # 校验后只读发布
 │   │   ├── manifest.json
 │   │   ├── collection_config.json
 │   │   ├── train.jsonl
 │   │   └── validation.jsonl
-│   └── raw-v2/                         # 扩容示例
+│   └── final-v2/                         # 扩容示例
 │       ├── manifest.json
 │       ├── collection_config.json
 │       ├── train.delta.jsonl
@@ -111,7 +111,7 @@ artifacts/
 
 ### 3.4 扩容与裁剪
 
-**增加每题采样数。** 从 20 条扩到 30 条时，显式指定父版本 `raw-v1` 并发布子版本 `raw-v2`。父子必须有相同题集、Prompt、模型、生成条件、根种子、引擎协议和上限。增量文件每题只写 `sample_id`、`split` 与编号 20～29 的十条新记录，共新增 67,000 条。读取器核验父清单与分片，按题目及编号合并，拒绝循环引用、缺号和重号。子版本依赖父版本，归档时一并保留，删除前检查引用。父版本及已发布权重保持可追溯。
+**增加每题采样数。** 从 20 条扩到 30 条时，显式指定父版本 `final-v1` 并发布子版本 `final-v2`。父子必须有相同题集、Prompt、模型、生成条件、根种子、引擎协议和上限。增量文件每题只写 `sample_id`、`split` 与编号 20～29 的十条新记录，共新增 67,000 条。读取器核验父清单与分片，按题目及编号合并，拒绝循环引用、缺号和重号。子版本依赖父版本，归档时一并保留，删除前检查引用。父版本及已发布权重保持可追溯。
 
 **减少方法观察长度。** 设原长度为 L、方法上限为 H。方法只能得到前 `min(L,H)` 个输出 Token，新 EOS 标志为 `原 eos 且 L ≤ H`。同步更新结束原因，丢弃越界的展示文本，按需从裁剪后的 IDs 解码，绝不暴露未来的答案或完整长度。
 

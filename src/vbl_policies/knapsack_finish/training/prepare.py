@@ -11,7 +11,7 @@ def preparation_spec(cfg, params):
 
 
 def prepare(view, context, params):
-    from .encoder import PromptEncoder
+    from ...common.hidden import PromptEncoder
     from .labels import targets
 
     return finish_data(view, context, params, PromptEncoder, FEATURE, targets)

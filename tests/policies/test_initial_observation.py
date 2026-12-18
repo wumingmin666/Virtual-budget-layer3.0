@@ -85,9 +85,6 @@ def test_experiment_rejects_wrong_source_before_execution(method, monkeypatch, t
         forecast_protocol=protocol(cfg),
     )
     monkeypatch.delenv("VLLM_USE_V2_MODEL_RUNNER", raising=False)
-    with pytest.raises(CapabilityError, match="vLLM"):
-        prepare_options(method, cfg, meta, tmp_path, "a", {}, None)
-    monkeypatch.setenv("VLLM_USE_V2_MODEL_RUNNER", "0")
     with pytest.raises(ValueError, match="fingerprint"):
         prepare_options(method, cfg, meta, tmp_path, "other", {}, None)
     assert prepare_options(method, cfg, meta, tmp_path, "a", {}, None) == {"model_sha256": "a"}
@@ -121,3 +118,47 @@ def test_deferred_plan_conflict_only_archives_accepted_quotas(initial_backend, m
         rows = list(result.reasoning.rows.values())
         assert [r.allocation for r in rows] == [16, 4]
         assert all(r.granted == r.allocation and r.grant_count == 1 for r in rows)
+
+
+@pytest.mark.parametrize("case", ["width", "prefix", "recovery", "dtype"])
+def test_capability_failure_before_observation_or_generation(initial_backend, case):
+    from dataclasses import replace
+
+    from vbl.models import FeatureSpec
+    from vbl_policies.live_finish import LiveFinishPolicy
+
+    backend = initial_backend(["a", "bb"])
+    model = Completion()
+    model.width = 2
+    spec = FeatureSpec(2)
+    if case == "prefix":
+        spec = replace(spec, boundaries=("prompt_end",))
+    if case == "width":
+        spec = FeatureSpec(3)
+    if case == "dtype":
+        spec = FeatureSpec(2, name="other", dtype="float32")
+    backend.capabilities = replace(
+        backend.capabilities, model_features=(spec,), sample_recovery=case != "recovery"
+    )
+    factory = LiveFinishPolicy(model, 4, 1)
+    with VBLRuntime(backend) as runtime:
+        with pytest.raises(CapabilityError):
+            run(runtime, factory)
+        runtime.assert_invariants()
+        assert not runtime._pools and not backend._states
+        assert not backend.reads and not backend.step_calls and not model.calls
+
+
+def test_initial_policy_needs_only_prompt_end(initial_backend):
+    from dataclasses import replace
+
+    from vbl.models import FeatureSpec
+
+    backend = initial_backend(["a", "bb"])
+    backend.capabilities = replace(
+        backend.capabilities, model_features=(FeatureSpec(2, boundaries=("prompt_end",)),)
+    )
+    model = Completion()
+    with VBLRuntime(backend) as runtime:
+        run(runtime, Factory(model, 4, 1))
+        assert model.calls == 1

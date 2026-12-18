@@ -96,7 +96,9 @@ def test_negative_first_window_then_replan():
     assert (factory.capacity, factory.quantum) == (8, 16)
     batch = PolicyBatch(tuple(Member(k, k, 32, (1, 2, 3)) for k in "ab"), 32, 256)
     backend = Observed()
-    backend.capabilities = replace(backend.capabilities, model_features=(FeatureSpec(2),))
+    backend.capabilities = replace(
+        backend.capabilities, sample_recovery=True, model_features=(FeatureSpec(2),)
+    )
     with VBLRuntime(backend) as rt:
         rt.create_pool(PoolSpec("p", 32))
         for k in "ab":
@@ -128,7 +130,9 @@ def test_default_capacity_limits_grants_not_observations(method):
             ]
 
     backend = Backend()
-    backend.capabilities = replace(backend.capabilities, model_features=(FeatureSpec(2),))
+    backend.capabilities = replace(
+        backend.capabilities, sample_recovery=True, model_features=(FeatureSpec(2),)
+    )
     members = tuple(Member(str(i), str(i), 32, (1, 2)) for i in range(12))
     plan = method(Model()).prepare(PolicyBatch(members, 192, 1024))
     assert not plan.track_prefixes and plan.allocations is None

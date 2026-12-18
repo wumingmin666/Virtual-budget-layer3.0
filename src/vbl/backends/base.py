@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from vbl.models.features import FeatureSpec
+from vbl.errors import CapabilityError
+from vbl.models.features import FeatureRequest, FeatureRequirement, FeatureSpec
 from vbl.types import Blocked, Closed, Observation, Permit, QuerySnapshot, Reason, Settlement
 
 
@@ -20,6 +21,23 @@ class BackendCapabilities:
     structured_outputs: tuple[str, ...] = ()
     resident_capacity: int = 32
     model_features: tuple[FeatureSpec, ...] = ()
+    sample_recovery: bool = False
+    observation_unavailable: str | None = None
+
+    def require_features(self, need: FeatureRequirement) -> None:
+        if not any(need.matches(spec) for spec in self.model_features):
+            raise CapabilityError(
+                self.observation_unavailable
+                or f"backend lacks {need.name} {need.dtype} width={need.width} at {need.boundaries}"
+            )
+        if need.sample_recovery and not self.sample_recovery:
+            raise CapabilityError("backend lacks sample recovery after observation")
+
+    def supports_observation(self, request: FeatureRequest) -> bool:
+        return any(
+            spec.name == request.feature and request.boundary in spec.boundaries
+            for spec in self.model_features
+        )
 
 
 @dataclass(frozen=True)

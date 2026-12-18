@@ -4,7 +4,7 @@
 
 **设计目标**是在相同任务、推理总额和补答规则下替换策略，让每种方法独立选择如何预测、如何规划、何时续额。预算由 VBL 唯一记账。每批独立决策，批间不转移余额。
 
-三个初始预测方法、LiveFinish、[LiveCorrect](../policies/live_correct.md) 和 [LiveGain](../policies/live_gain.md) 均从生成后端读取 Hidden State。[方案 D](single-model-hidden-state.md)提供通用后端观测和控制能力。八种方法已通过 [工厂](../../src/vbl_policies/registry.py) 接入 [同步 Runner](../../src/vbl/control/runner.py)。使用步骤见[操作指南](../guides/dynamic.md)。
+三个初始预测方法、LiveFinish、[LiveCorrect](../policies/live_correct.md) 和 [LiveGain](../policies/live_gain.md) 均从生成后端读取 Hidden State。[方案 D](single-model-hidden-state.md)提供通用后端观测和控制能力。八种方法已通过 [工厂](../../src/vbl_policies/registry.py) 接入 [同步 Runner](../../src/vbl/control/runner.py)。使用步骤见[操作指南](../guides/policy.md)。
 
 ## 1. 系统边界
 
@@ -172,11 +172,11 @@ docs/policies/<method_id>.md
 
 Policy 开发者为具体基础模型定义 Predictor、特征提取、标签和训练流程。VBL 负责预算与执行控制。初始预测使用完整 Prompt 与 Query 的模型内部表示，三种 Live 方法使用与当前已提交前缀对应的状态。每个方法单独决定提取位置与训练配置。
 
-六种预测方法均可在各自模型和预测覆盖范围内复用权重，实验只调整批次总额和单题硬上限。GSM8K 暂定训练采样上限与实验推理上限均为 256 Token。现有配置内的 128、192 是平均预算。预测范围与预算的关系见 [GreedyFinish](../policies/greedy_finish.md#跨预算复用)。
+六种预测方法均可在各自模型和预测覆盖范围内复用权重，实验只调整批次总额和单题硬上限。GSM8K 的[三种上限](../guides/add-model.md)随模型配置。运行时由用户指定平均预算。预测范围与预算的关系见 [GreedyFinish](../policies/greedy_finish.md#跨预算复用)。
 
 ## 6. 推理与补答的衔接
 
-通用 Workflow 继续支持原有的补答模式。首轮动态对照使用[独立 GSM8K 配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/run.json)。每批 `N` 题，平均推理额度 `B`，每题补答上限 `A=16`，分别预留 `N×B` 和 `N×A`。推理硬上限 `C=256`。任何方法均不得跨池或跨批挪用余额。
+通用 Workflow 继续支持原有的补答模式。早期动态对照使用[独立 GSM8K 配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/main.json)。每批 `N` 题，平均推理额度 `B`，每题补答上限 `A=16`，分别预留 `N×B` 和 `N×A`。Qwen 推理硬上限为 512，DeepSeek 为 1536。任何方法均不得跨池或跨批挪用余额。
 
 **示例**　两题共 256 个推理 Token，补答另留 32。以 `q=16, K=2` 的 RoundRobin 调度，A 在第 50 个 Token 生成 EOS，第四片的 14 个未用 Token 自动回池。若 B 一直未结束，最终最多可用 206 个 Token，最后一片为 14。相同轨迹下，Fixed 将 B 限制为 128，推理池还剩 78。即使 A 自然结束，是否进入补答仍取决于答案契约。
 

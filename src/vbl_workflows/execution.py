@@ -13,6 +13,7 @@ from typing import Any
 from vbl import Event, Lifecycle, PlanStatus, PoolSpec, QuerySpec, VBLRuntime
 from vbl.control import Runner, RunState
 from vbl.errors import NoProgress
+from vbl.models import FeatureRequirement
 from vbl.observation import JsonlRecorder
 from vbl_policies import PreparedPolicy
 
@@ -56,6 +57,8 @@ class StageExecutor:
         requests: Mapping[str, Submission],
         budget: int,
         prepared: PreparedPolicy,
+        *,
+        requirement: FeatureRequirement | None = None,
     ) -> StageRun:
         if not requests:
             return StageRun(MappingProxyType({}), None, 0)
@@ -114,6 +117,10 @@ class StageExecutor:
                         rt.skip_query(spec)
                     else:
                         rt.add_query(spec, req.request)
+                # Lazy backends confirm capabilities while registering the batch.
+                # Check the entire policy horizon before any grant or forward.
+                if budget and requirement is not None:
+                    rt.backend_capabilities(self.backend_id).require_features(requirement)
                 data = {
                     q: {"sample_id": s, "prompt_tokens": len(requests[s].ids)}
                     for s, q in qids.items()
@@ -155,7 +162,9 @@ class StageExecutor:
                         qid,
                         req.ids,
                         result.token_ids,
-                        self.model.adapter.decode(result.token_ids),
+                        self.model.reasoning_text(result.token_ids)
+                        if stage == "reasoning"
+                        else self.model.adapter.decode(result.token_ids),
                         result.reason,
                         amounts[qid] if amounts is not None else None,
                         req.cap,

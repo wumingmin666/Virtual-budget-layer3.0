@@ -86,9 +86,7 @@ def main():
             if not package.is_file() or package.is_symlink():
                 raise SystemExit(f"Missing package {package.name}")
             package.rename(assets / package.name)
-        run(sys.executable, SITE / "export_guide.py")
-        for name in ("VBL-Runtime-Guide.html", "VBL-Runtime-Site.zip"):
-            shutil.copyfile(ROOT / "docs" / name, assets / name)
+        run(sys.executable, SITE / "export_guide.py", "--output", assets)
         files = sorted(assets.iterdir())
         if len(files) != 4 or any(not p.is_file() or p.is_symlink() for p in files):
             raise SystemExit("Unexpected release contents")

@@ -23,6 +23,10 @@ def describe(cfg, spec, smoke):
     model = cfg["model"]
     files = model_files(Path(model["path"]))
     adapter = ModelAdapter(model["path"], model["max_model_len"])
+    if model["max_model_len"] is None:
+        model["max_model_len"] = adapter.context_window.effective_limit
+    if not adapter.eos_ids:
+        raise ValueError("raw trajectories require at least one EOS token")
     task = make_task(cfg)
     prompts, index = {}, {}
     inputs: dict[str, dict] = {}

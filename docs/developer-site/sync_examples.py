@@ -8,18 +8,22 @@ ROOT = DOCS.parent
 EXPERIMENT = ROOT / "experiments/gsm8k/qwen2.5-1.5b-instruct"
 
 
-def load_plan(name):
+def load_plan(name, selected=()):
     path = EXPERIMENT / name
     config = json.loads(path.read_text())
     merged = json.loads((path.parent / config["base"]).read_text()) | config
+    if selected:
+        merged["methods"] = [m for m in merged["methods"] if m["policy"] in selected]
+        assert len(merged["methods"]) == len(selected)
     return {
         "config": name,
+        "selected": list(selected),
         "names": [
             "".join(part.capitalize() for part in method["policy"].split("_"))
             for method in merged["methods"]
         ],
         "learned": sum("predictor_version" in m for m in merged["methods"]),
-        "budgets": merged["reasoning_budgets_per_query"],
+        "budgets": merged.get("reasoning_budgets_per_query", [128, 192]),  # UI example only
         "seeds": merged["seeds"],
     }
 
@@ -39,7 +43,7 @@ def load_sampling():
         if "predictor_version" not in item:
             continue
         key = item["policy"]
-        train = read(EXPERIMENT / key / "train.json")
+        train = read(EXPERIMENT / "train" / f"{key}.json")
         predictor = read(configs / "predictors" / (train["training"] + ".json"))
         methods[key] = {
             "name": "".join(part.capitalize() for part in key.split("_")),
@@ -58,13 +62,10 @@ def load_sampling():
 
 if __name__ == "__main__":
     plans = {
-        key: load_plan(path)
-        for key, path in {
-            "main": "main.json",
-            "fake": "fixed/fake.json",
-            "fixed": "fixed/run.json",
-            "greedy_finish": "greedy_finish/run.json",
-        }.items()
+        "main": load_plan("main.json"),
+        "fake": load_plan("fake.json"),
+        "fixed": load_plan("main.json", ("fixed",)),
+        "greedy_finish": load_plan("main.json", ("fixed", "round_robin", "greedy_finish")),
     }
     guide = (DOCS / "guides/first-policy.md").read_text()
     lesson = next(block.split("```")[0].strip() for block in guide.split("```bash\n")

@@ -1,14 +1,11 @@
 """Replan using the net gain over stopping immediately."""
 
-from vbl.models import LAST_HIDDEN
-
 from ..common.numeric import check_vector
 from ..common.rolling import Forecast, ForecastRow, RollingPolicy
 
 
 class LiveGainPolicy(RollingPolicy):
     method_id = "live_gain"
-    feature_source = {"provider": "vllm_v1", "boundary": "committed_prefix", "feature": LAST_HIDDEN}
 
     def __init__(
         self,
@@ -16,9 +13,16 @@ class LiveGainPolicy(RollingPolicy):
         quantum: int = 16,
         capacity: int = 8,
         *,
+        allocation_step: int | None = None,
         cache_predictions: bool = True,
     ):
-        super().__init__(model, quantum, capacity, cache_predictions=cache_predictions)
+        super().__init__(
+            model,
+            quantum,
+            capacity,
+            allocation_step=allocation_step,
+            cache_predictions=cache_predictions,
+        )
 
     def value_row(self, prediction: ForecastRow) -> ForecastRow:
         endpoints = prediction.curve

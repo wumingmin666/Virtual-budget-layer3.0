@@ -112,7 +112,7 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--rates", type=int, nargs="+", default=[128, 192])
+    parser.add_argument("--rates", type=int, nargs="+", required=True)
     args = parser.parse_args()
     report = replay(args.predictor, args.source, args.rates, args.config)
     if args.output:

@@ -92,11 +92,13 @@ vLLM 补丁从 LLMEngine 经 EngineCore 传递 Gate 与 Query ID。Scheduler 在
 
 首轮读取使用已注册的请求。单题最终额度为 0 时，可能有 1 次观测 Prefill 和 0 个推理输出。按整批而非正配额数量设置驻留容量。普通 Fake 与 Transformers 后端没有提供此隐藏状态协议。初始预测方法不再接受在线 `encoder` 参数。
 
+策略工厂通过 [FeatureRequirement](model-compatibility.md#策略怎样声明能力) 声明必需位置、精度、训练宽度和恢复能力。应用程序在正预算批次注册后核对全部需求。自定义后端应在首批请求注册完成前更新 `capabilities`，并在 `observe` 时检查实际行。普通生成不要求 `sample_recovery`。
+
 ### 启用条件
 
 使用本仓库更新后的完整补丁。已准备过旧源码时，先关闭相关引擎，再把旧的生成目录与清单移到独立备份位置，按第 2 节重新准备。新环境可核对 `.deps/source-manifest.json` 中的 `patch_sha256` 与 `sha256sum adapters/vllm/vllm-0.31.0.patch`。
 
-本次验证使用 Qwen2.5-1.5B-Instruct、BF16、单卡单进程、同步 eager、V1 GPUModelRunner。以下变量在启动 Python 前设置。本机默认会选择 V2，当前补丁只在 V1 提供隐藏状态。最后一项使用已验证的 PyTorch 采样器，避开本机 FlashInfer 编译依赖。
+以下示例使用 Qwen2.5-1.5B-Instruct、BF16、单卡单进程、同步 eager、V1 GPUModelRunner。以下变量在启动 Python 前设置。本机默认会选择 V2，当前补丁只在 V1 提供隐藏状态。最后一项使用已验证的 PyTorch 采样器，避开本机 FlashInfer 编译依赖。
 
 ```bash
 export VBL_MODEL=models/llm/Qwen2.5-1.5B-Instruct
@@ -140,7 +142,7 @@ with VBLRuntime(backend) as rt:
 Prompt 长度为 P 时，首次读取处理 P 个输入位置，返回位置 P−1。生成 16 个 Token 后读取位置 P+15，只需再输入第 16 个 Token。下一次授权从这份状态采样第 17 个 Token。最后一次普通 Decode 读入第 17 个 Token，产生第 18 个。未授权时调用普通 `step()` 不会触发观测。
 
 - `FeatureRequest` 使用内部 Query ID、实际已提交数和特征版本。一个批次内每个 ID 只能出现一次。行序与传入请求顺序相同。
-- `values` 在当前后端为形状 `[行数, 1536]` 的 BF16 GPU 副本，位置从 0 开始。退出 `with` 后视图失效。请在作用域内调用私有预测头，只保留后续决策所需的数值结果。调用者自行保存的裸张量引用仍会占用显存。
+- `values` 是 `[行数, width]` 的 BF16 GPU 副本，`width` 取自初始化后的 `backend.capabilities.model_features[0].width`，位置从 0 开始。退出 `with` 后视图失效。请在作用域内调用私有预测头，只保留后续决策所需的数值结果。调用者自行保存的裸张量引用仍会占用显存。
 - 同一前缀重复读取会命中缓存。无额度可以观测，有 Hold、在途许可或已经终止时不能观测。请求使用结构化约束时走普通生成。能力不匹配会报错，不会隐式加载额外 Encoder。
 - 手动并发控制时，`expected_snapshot` 只保护读取。提交时还要用同一快照构造带控制版本、代次、事件序号和相关已消费数的 `CommandPlan`，或使用下述 Runner 路径。
 
@@ -168,7 +170,7 @@ policy = DeferredFixed(allocate)
 
 ## 6. 验证补丁版 vLLM
 
-在第 5 节的环境变量已设置、VBL_MODEL 指向完整 Qwen2.5-1.5B-Instruct 后执行。测试使用小型合成提示，并分别验证位置、前缀对齐、等待与续额。务必传入后端参数，否则专项用例将跳过。
+在第 5 节的环境变量已设置、VBL_MODEL 指向待验收的完整本地文本生成模型后执行。测试使用小型合成提示，并分别验证位置、前缀对齐、等待与续额。务必传入后端参数，否则专项用例将跳过。
 
 ```bash
 .venv/bin/python -m pytest -q tests/backends/test_vllm_alignment.py \

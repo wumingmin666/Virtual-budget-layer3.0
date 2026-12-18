@@ -1,4 +1,1 @@
-{
-  "method_id": "greedy_gain",
-  "window": 16
-}
+{"method_id":"greedy_gain"}

@@ -169,9 +169,11 @@ class VBLRuntime:
                 raise ConflictError("pool changed")
             backend = self._backends[key]
             read = getattr(backend, "observe", None)
-            names = {spec.name for spec in backend.capabilities.model_features}
-            if read is None or any(r.feature not in names for r in rows):
-                raise CapabilityError("backend does not support requested model features")
+            if read is None or any(not backend.capabilities.supports_observation(r) for r in rows):
+                raise CapabilityError(
+                    backend.capabilities.observation_unavailable
+                    or "backend does not support requested model features"
+                )
             before = pool.snapshot()
             if expected_snapshot is not None and before != expected_snapshot:
                 raise ConflictError("snapshot changed before observation")

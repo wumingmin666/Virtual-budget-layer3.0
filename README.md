@@ -1,5 +1,7 @@
 # VBL Runtime
 
+[新模型接入与双模型验证](docs/guides/add-model.md) · [配置架构与迁移](docs/architecture/model-onboarding.md)
+
 VBL Runtime 是一个进程内的 LLM 输出 Token 预算控制框架。它让一批请求共享预算，支持逐步授权、暂停、续额和提前结束后的额度回收。研究者可以替换分配算法，同时保持推理、补答和评分条件一致。
 
 [MIT](LICENSE) · Python 3.10+ · [在线开发者指南](https://wumingmin666.github.io/Virtual-budget-layer3.0/) · [开发第一个策略](docs/guides/first-policy.md) · [八种内置方法](docs/policies/README.md) · [完整文档](docs/README.md)
@@ -27,10 +29,10 @@ PYTHONPATH=src python3 examples/13_round_robin.py
 
 ```bash
 PYTHONPATH=src python3 scripts/run.py \
-  --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --formal --preview
+  --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --budgets 128 192 --formal --preview
 ```
 
-预览无需 GPU，会列出 48 个实验单元和缺少的预测器。默认运行使用独立开发集。正式运行必须显式指定 `--formal`。详见[实验指南](docs/guides/experiments.md)。
+预览无需 GPU。上例列出 48 个实验单元及缺少的预测器。追加 `--methods fixed round_robin greedy_finish` 可只展开三种方法。每个模型的运行参数统一来自 `main.json`，训练入口位于 `train/<method>.json`。默认运行使用独立开发集。正式运行必须显式指定 `--formal`。详见[实验指南](docs/guides/experiments.md)。
 
 ## 交互式教程
 
@@ -43,7 +45,7 @@ PYTHONPATH=src python3 scripts/run.py \
 
 ## 手动控制与批量生成
 
-[目录导航](docs/README.md) · [目录与职责](docs/architecture/v03-refactor.md) · [实验与资源配置](docs/guides/experiments.md)
+[目录导航](docs/README.md) · [模型兼容性与验收](docs/guides/model-compatibility.md) · [目录与职责](docs/architecture/overview.md) · [实验与资源配置](docs/guides/experiments.md)
 
 从源码根目录执行。已经有本项目的 GPU 环境时，直接用 `.venv/bin/python`，避免用基础环境同步命令移除 GPU 包。
 
@@ -105,7 +107,7 @@ PYTHONPATH=src python3 examples/12_rescore.py results/demo-math --strict --outpu
 | 查参数、结果与异常 | [API 参考](docs/api/reference.md) |
 | 了解八种预算分配方法及架构 | [方法目录](docs/policies/README.md) · [动态策略架构](docs/architecture/policies.md) |
 | 采集一次并训练六种方法 | [共享轨迹指南](docs/guides/shared-trajectories.md) · [只读检查示例](examples/14_shared_trajectories.py) |
-| 训练独立预测器、切换策略并汇总结果 | [操作指南](docs/guides/dynamic.md) |
+| 训练独立预测器、切换策略并汇总结果 | [实验指南](docs/guides/experiments.md) |
 | 使用固定分配或开发自己的调度策略 | [Fixed 方法说明](docs/policies/fixed.md) · [Policy 开发](docs/guides/policy.md) |
 | 安装 GPU 依赖、准备 vLLM、开发后端 | [Backend 指南](docs/guides/backend.md) |
 | 更换数据集与模型 | [扩展指南](docs/guides/extension.md) |

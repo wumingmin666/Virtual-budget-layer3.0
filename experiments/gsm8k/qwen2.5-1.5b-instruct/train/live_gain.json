@@ -1,0 +1,7 @@
+{
+  "base": "../base.json",
+  "policy": "live_gain",
+  "trajectory_version": "final-v1",
+  "version": "final-1",
+  "training": "live_gain/qwen2.5-1.5b-instruct"
+}

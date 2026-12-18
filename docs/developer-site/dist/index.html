@@ -180,7 +180,7 @@
               <h4 id="arch-resource-path">换机器后怎样解析路径？</h4>
               <p>以 Qwen 为例，命令行 <code>--model-root</code> 优先，其次是 <code>VBL_MODEL_ROOT</code>，再读 <code>configs/paths.local.json</code>，最后使用默认的 <code>models/</code>。指定根目录后仍会拼上模型配置中的 <code>llm/Qwen2.5-1.5B-Instruct</code>。本机覆盖文件可参照 <code>configs/paths.example.json</code> 创建，无需提交。</p>
               <p>命令行的 <code>--config</code> 和 <code>--output</code> 相对当前工作目录解析。配置里的 <code>base</code> 相对当前配置文件解析。移动文件不改变内容指纹，替换数据内容时需更新版本清单。</p>
-              <p class="path">docs/architecture/v03-refactor.md · docs/guides/experiments.md<br>src/vbl_experiments/resources.py · src/vbl_experiments/config.py</p>
+              <p class="path">docs/architecture/overview.md · docs/guides/experiments.md<br>src/vbl_experiments/resources.py · src/vbl_experiments/config.py</p>
             </article>
             <article class="arch-topic" data-topic="arch-dataset" id="arch-dataset" hidden>
               <h3>换一份数据，怎样保留原来的任务？</h3>
@@ -230,7 +230,7 @@ assert batch.inputs[0].key == batch.references[0].key</code><button class="plain
             </article>
             <article class="arch-topic" data-topic="arch-task" id="arch-task" hidden>
               <h3>换题型时，提示词、答案解析和评分怎样配合？</h3>
-              <p>同一道题可以要求模型输出 <code>\boxed{56}</code>，也可以要求 <code>#### 56</code>。数据文件不必跟着改。Task 从统一输入构造消息，AnswerContract 只检查输出格式并提取答案，Scorer 最后才引入参考值。</p>
+              <p>GSM8K v3 使用 Final Answer 行。下面演示基础 API 的两个其他协议。同一道题可以要求模型输出 <code>\boxed{56}</code>，也可以要求 <code>#### 56</code>。数据文件不必跟着改。Task 从统一输入构造消息，AnswerContract 只检查输出格式并提取答案，Scorer 最后才引入参考值。</p>
               <h4 id="arch-task-prompt">数值任务怎样更改提示词</h4>
               <p>任务的 <code>build_prompt()</code> 返回包含正文、系统消息策略和可选系统提示的 Prompt。使用 <code>NumericTask.boxed()</code> 时，解析器读取最后一个完整方框。使用 <code>NumericTask.hash_numeric()</code> 时，提示词和解析器一起切到井号格式。下面的片段可单独验证这条边界。</p>
               <div class="command"><code>from vbl_tasks import NumericTask, TaskInput
@@ -294,6 +294,18 @@ print(adapter.context_window.effective_limit)</code><button class="plain" data-a
               </tbody></table>
               <p>使用已有的项目环境时可直接调用 <code>.venv/bin/python</code>。新建仅使用 Transformers 的环境可执行 <code>uv sync --locked --extra dev --extra hf</code>。已有独立 GPU 依赖的环境请避免重新同步基础依赖。vLLM 需要按 <code>docs/guides/backend.md</code> 准备补丁源码和匹配的 CUDA 环境。</p>
               <div class="arch-tip"><b>替换时保留哪些代码？</b><p>同一后端换权重，只改模型路径并重新构造后端。更换推理引擎时，换掉构造函数与环境，仍将 <code>backend.model_adapter</code> 和 <code>VBLRuntime(backend)</code> 一起交给工作流。数据映射、任务和策略接口保持不变。预测型策略需要另行核对权重和训练特征。</p></div>
+              <h4 id="arch-model-config">模型配置与三种长度上限</h4>
+              <p>选择一组模型配置，观察原始轨迹、预测器和在线推理各自覆盖的长度。新增模型时应先测量输入与输出长度，再设置上限。平均预算由实验使用者选择。</p>
+              <div class="project-map">
+                <div class="project-tabs" role="group" aria-label="选择模型配置">
+                  <button data-model-profile="qwen">Qwen2.5 1.5B</button><button data-model-profile="deepseek">DeepSeek R1 1.5B</button>
+                </div>
+                <div id="model-profile" class="plan-body" aria-live="polite"></div>
+              </div>
+              <p>有效上下文优先采用实验的 <code>runtime.max_model_len</code>，再依次回退至模型、后端和元数据。单题上限由 <code>workflow_overrides.reasoning_hard_cap</code> 覆盖工作流默认值。采集、训练与在线阶段都要检查实际输入、输出和补答预留是否能放入上下文。</p>
+              <p>普通生成可先用 Fixed 或 RoundRobin 检查模板、EOS、补答和计费。学习型方法还要验证后端的初始状态或已提交前缀观测，并比较在线和离线表征。更换权重、提示或生成协议后，应建立匹配的原始轨迹和预测器。</p>
+              <div class="command"><code id="model-preview"></code><button class="plain" data-action="snippet" aria-label="复制模型预览命令"><i data-icon="copy"></i></button></div>
+              <p>示例预算 96 仅用于开发预览。<code>--preview</code> 展开配置，不启动模型。实际验证参见 <code>docs/guides/add-model.md</code> 和 <code>docs/guides/model-compatibility.md</code>。</p>
               <h4 id="arch-model-real">更换模型后如何验证</h4>
               <p>在<a href="#integration" data-preset="qwen">接入实战</a>选择示例输入与 RoundRobin，核对每题推理、补答与总消耗。替换模型后重新核对模板、词表和停止条件。</p>
               <p class="path">src/vbl/models/adapter.py · ModelAdapter.render / prepare / decode<br>src/vbl_workflows/model_io.py · ModelIO / OutputProtocol<br>src/vbl/backends/transformers.py · src/vbl/backends/vllm.py<br>examples/09_switch_model.py · tests/workflows/test_workflow_generation.py</p>
@@ -397,7 +409,7 @@ PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
               <table class="arch-table"><thead><tr><th>开发步骤</th><th>要实现和核对的内容</th></tr></thead><tbody>
                 <tr><th>隔离决策</th><td>在 <code>src/vbl_policies/least_spent/</code> 放策略、工厂和参数校验。声明并发数、单次额度、并列规则、停止条件和观测需求。线上只读已知输入，不读标签或未来轨迹。</td></tr>
                 <tr><th>接入工厂</th><td>在 <code>registry.py</code> 登记唯一 ID。<code>configs/policies/least_spent.json</code> 使用同一 method_id。学习型方法另按模型配置预测头，见<a href="#arch-predictor">采集和训练</a>。</td></tr>
-                <tr><th>组织对照</th><td>在相同数据集和模型目录新增 <code>least_spent/run.json</code>，继承 <code>../base.json</code>，将自己的策略与 RoundRobin、Fixed 放在同一 methods 列表。先用开发分区验证尾批与早停。</td></tr>
+                <tr><th>组织对照</th><td>在相同数据集和模型目录修改 <code>main.json</code>，将自己的策略与 RoundRobin、Fixed 放在同一 methods 列表。先用开发分区验证尾批与早停。</td></tr>
                 <tr><th>合入验证</th><td>补齐方法文档、策略单测、正式矩阵与契约测试。检查零额度、并列、冲突重试、跨批状态和异常清理。示例中的 LeastSpent 仅用于教学。</td></tr>
               </tbody></table>
               <h4 id="arch-fairness">哪些结果能放在同一张对比表？</h4>
@@ -427,12 +439,15 @@ PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
               </div>
               <p id="raw-cost"></p>
               <p>原始库以 <code>split + sample_id</code> 定位一道题。每行保存渲染后的 Prompt IDs 和一组 draws，每条包含编号、种子、输出 Token IDs、长度、EOS 与结束原因。回放以 IDs 为准。参考答案留在数据集，评分时再按题关联。原始库不存补答、分数、隐藏状态或训练标签。</p>
+              <h4 id="arch-training-grid">预测窗口与授权步长怎样配合？</h4>
+              <p><code>interval</code> 决定预测器标签的时间网格，改变它需要重新派生标签并训练。<code>allocation_step</code> 控制候选预算端点，<code>quantum</code> 控制一次实际授权量。滚动策略要求 quantum 为 interval 的整数倍。各方法只接受自己支持的参数，预检会拒绝不兼容的组合。</p>
+              <p>学习型方法要求在线单题上限不超过预测器训练覆盖，训练覆盖不超过原始轨迹上限。只改变兼容的运行预算或分配窗口时，核验协议后可复用权重。改变预测间隔或训练范围时，应重新准备受影响的数据和权重。</p>
               <h4 id="arch-sampling-config">哪个配置决定采样结果？</h4>
               <table class="arch-table"><thead><tr><th>作用范围</th><th>从哪里改</th></tr></thead><tbody>
                 <tr><th>基础生成</th><td><code>configs/sampling/reasoning.json</code> 定义温度、top-p 和 EOS 行为。采集与正式推理共用。<code>configs/workflows/reasoning.json</code> 单独配置补答，当前为约束贪心解码，最多 16 个 Token。原始采集不做补答。</td></tr>
                 <tr><th>原始库容量</th><td>实验目录的 <code>collect.json</code> 统一设置分区、每题条数、上限和根种子。每条种子由根种子、数据集 ID 与版本、分区、题目 ID、draw_id 派生。增加总条数不会改变已有编号的种子。</td></tr>
                 <tr><th>方法读取范围</th><td><code>configs/predictors/&lt;方法&gt;/&lt;模型&gt;.json</code> 的 data.draws_per_question 和 data.hard_cap 控制取前几条、每条读多长。超过原始库容量会报错。正式实验的单题上限也要落在预测器覆盖范围内。</td></tr>
-                <tr><th>正式对照</th><td><code>base.json</code> 的预算 128、192 和测试种子 0、1、2 供<a href="#arch-experiment-methods">实验矩阵</a>使用。不同引擎即使种子相同，也可能产生不同 Token。比较来源时核对实际记录摘要。</td></tr>
+                <tr><th>正式对照</th><td>用户指定的预算和 <code>base.json</code> 的测试种子 0、1、2 供<a href="#arch-experiment-methods">实验矩阵</a>使用。不同引擎即使种子相同，也可能产生不同 Token。比较来源时核对实际记录摘要。</td></tr>
               </tbody></table>
               <h4 id="arch-projection">截断之后，还能看见 EOS 吗？</h4>
               <p>拖动滑块模拟只读筛选。下图用四条假设轨迹说明长度边界，橙色是方法实际可见的 Token，灰色是被裁掉的部分。右侧只显示方法能读到的结果。</p>
@@ -459,7 +474,7 @@ PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
               <h4 id="arch-raw-reuse">哪些改动需要重新采集？</h4>
               <table class="arch-table"><thead><tr><th>改动</th><th>复用与重算</th></tr></thead><tbody>
                 <tr><th>学习率或训练种子</th><td>复用原始记录及匹配的本方法缓存。训练时换一个权重版本。修改评分规则可以复用原补答，按新规则重算评分。</td></tr>
-                <tr><th>每题从 20 扩到 30 条</th><td>新建 raw-v2，指定 collection.parent_version 为 raw-v1，samples_per_question 填目标总量 30。其余条件一致时仅追加编号 20 至 29，共 67,000 条。子版本读取依赖父清单，归档时两者都保留。</td></tr>
+                <tr><th>每题从 20 扩到 30 条</th><td>新建 final-v2，指定 collection.parent_version 为 final-v1，samples_per_question 填目标总量 30。其余条件一致时仅追加编号 20 至 29，共 67,000 条。子版本读取依赖父清单，归档时两者都保留。</td></tr>
                 <tr><th>提高生成上限或更换协议</th><td>提高原始上限、替换模型、改变渲染输入、采样分布、EOS 定义或根种子时，新建独立版本。只有长度和标签的旧记录无法还原完整轨迹。</td></tr>
                 <tr><th>中断与恢复</th><td>沿用原参数、输出根和版本重试。校验通过的分片会跳过，损坏分片会报错。发布完成的同名版本禁止覆盖。</td></tr>
               </tbody></table>
@@ -470,6 +485,12 @@ PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
             <article class="arch-topic" data-topic="arch-experiments" id="arch-experiments" hidden>
               <h3>从一批样本到可复现的对照实验</h3>
               <p>添加新数据集或新模型时，先用一小批样本跑通字段映射、模板、推理、补答和评分。接着固定输入、模型、任务和预算，单独更换策略。这样能分清结果变化来自哪一层。</p>
+              <h4 id="arch-config-flow">配置从哪里组合到实验结果？</h4>
+              <div class="project-map plan-body">
+                <div class="obs-flow"><b>组件配置<br><small>模型、任务与工作流</small></b><b>实验配置<br><small>base、collect、train</small></b><b>运行矩阵<br><small>main + 方法 + 预算</small></b></div>
+                <p>每个数据集与模型的 <code>main.json</code> 汇总方法，<code>--methods</code> 选择子集，<code>--budgets</code> 指定一个或多个平均推理预算。采集与训练有各自的配置入口，不依赖运行预算。</p>
+              </div>
+              <p>方法的训练配置位于 <code>train/&lt;method&gt;.json</code>，引用 <code>configs/predictors/&lt;method&gt;/&lt;model&gt;.json</code>。学习率、训练种子及网络参数随方法和模型保存。诊断工具从运行清单获取预算，比较前核对配置、数据身份和模型指纹。</p>
               <h4 id="arch-experiment-config">配置文件由谁读取？</h4>
               <table class="arch-table"><thead><tr><th>目录</th><th>主要职责与生效位置</th></tr></thead><tbody>
                 <tr><th>datasets</th><td><code>configs/datasets/</code> 中的 custom.json 与 gsm8k-demo.json 供教学示例读取。正式配置 gsm8k.json 引用 v1.manifest.json，由实验层检查各分区。</td></tr>
@@ -500,7 +521,7 @@ PYTHONPATH=src python3 examples/10_numeric_workflow.py \
   --events --output "$trial/guide-baseline"</code><button class="plain" data-action="snippet" aria-label="复制示例"><i data-icon="copy"></i></button></div>
               <p>样例 10 内置的脚本输出只覆盖 demo-1 与 demo-2。自己的 ID 需要提供对应的脚本或使用真实后端。默认总额 64，推理与补答各预留 32，两题实际消耗 23。<a href="#arch-two-pools">分阶段示例 11</a> 使用另一套额度，不能直接比较两个示例的结果。</p>
               <h4 id="arch-experiment-methods">选择实验方案，检查矩阵</h4>
-              <p>从项目根目录运行。<code>experiments/gsm8k/qwen2.5-1.5b-instruct/base.json</code> 定义公共条件。主实验 main.json 和各方法目录的 run.json 通过 <code>base</code> 做一层顶级字段覆盖。选择预设后，图中的每个小方块代表一个实验单元，数字是种子。</p>
+              <p>从项目根目录运行。<code>experiments/gsm8k/qwen2.5-1.5b-instruct/base.json</code> 定义公共条件。主实验 main.json 通过 <code>base</code> 做一层顶级字段覆盖。用 --methods 从主矩阵选择方法。选择预设后，图中的每个小方块代表一个实验单元，数字是种子。</p>
               <div class="project-map">
                 <div class="project-tabs" role="group" aria-label="实验方案">
                   <button data-plan="main">八方法主实验</button>
@@ -521,7 +542,7 @@ PYTHONPATH=src python3 examples/10_numeric_workflow.py \
                   <div class="command"><code id="plan-command"></code><button class="plain" data-action="snippet" aria-label="复制实验命令"><i data-icon="copy"></i></button></div>
                 </div>
               </div>
-              <p>两档预算 128 和 192 都是<strong>每题平均推理额度</strong>。动态策略可以在同一批内重新分配。<code>configs/workflows/reasoning.json</code> 另为每题预留 16 个补答 Token，推理硬上限为 256。以第一档为例，32 题的总额为 4608，7 题尾批的总额为 1008。正式矩阵使用数值任务和保证补答。Transformers 可以在<a href="#integration">接入实战</a>中通过 Python API 使用。</p>
+              <p>下列命令显式传入 128 和 192 作为演示，实际运行请按数据集和模型选择<strong>每题平均推理额度</strong>。动态策略可以在同一批内重新分配。<code>configs/workflows/reasoning.json</code> 另为每题预留 16 个补答 Token，本页 Qwen 示例的推理硬上限为 512，DeepSeek 示例为 1536。以第一档为例，32 题的总额为 4608，7 题尾批的总额为 1008。两组配置使用 numeric_final@1，优先读取独立的 Final Answer 行，无法解析时使用保证补答。Transformers 可以在<a href="#integration">接入实战</a>中通过 Python API 使用。</p>
               <h4 id="arch-cell">沿着一个实验单元找到结果</h4>
               <p>运行目录下的 <code>manifest.json</code> 记录解析后的条件，<code>runs/fixed/budget-128/seed-0/</code> 保存单元预测、工作流摘要、计时和评分。<code>completed.json</code> 标记完成。请先选择「检查并执行」并运行生成的命令。开发输出放在临时目录，正式结果保存在 results/experiments 下。以下命令沿用同一终端的 cfg 和 out，在新目录重评 Fixed 并汇总原实验。</p>
               <div class="command"><code>PYTHONPATH=src .venv/bin/python scripts/evaluate.py --config "$cfg" \
@@ -531,16 +552,16 @@ PYTHONPATH=src .venv/bin/python -m tools.analysis.summarize "$out" \
               <p>重评校验原分区摘要，无需加载生成模型。汇总目录包含 report.md、runs.csv 和 summary.json。默认 basic 记录结果，decision 增加决策和授权，trace 保留完整事件。继续中断的实验时，保留原命令中的显式输出目录，增加 <code>--resume</code>。全新运行请换目录。</p>
               <h4 id="arch-predictor">何时需要重新训练 Predictor？</h4>
               <p>Fixed 和 RoundRobin 直接分配额度。其余六种方法各自拥有预测器。以 GreedyFinish 为例，<code>factory.py</code> 在注册后第一次授权前批量预测长度分布，<code>priority.py</code> 计算优先级，<code>policy.py</code> 决定发放和续额。改变预算档位可复用兼容权重，换基础模型、特征、模板或采样协议则需重新核对训练条件。</p>
-              <p>六种预测器默认从 raw-v1 读取共享轨迹，各自发布到对应的 study-1 目录，保留完整发布清单、选模记录、训练配置与权重。预览出现 missing 时，检查对应方法的 publication.json、predictor.json、训练配置、选模报告与权重。仅有同名版本不能保证兼容。用 --check 核验摘要、模型和训练协议，该步骤不启动生成。</p>
+              <p>六种预测器默认从 final-v1 读取共享轨迹，各自发布到对应的 final-1 目录，保留完整发布清单、选模记录、训练配置与权重。预览出现 missing 时，检查对应方法的 publication.json、predictor.json、训练配置、选模报告与权重。仅有同名版本不能保证兼容。用 --check 核验摘要、模型和训练协议，该步骤不启动生成。</p>
               <p>以下是 GreedyFinish 的 32 + 16 题试训命令。首次使用可先看<a href="#arch-collect">12 + 7 题分步预检</a>，两种规模使用独立的临时目录。</p>
               <div class="command"><code>export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
 trial=$(mktemp -d /tmp/vbl-train.XXXXXXXX) || exit 1
 x=experiments/gsm8k/qwen2.5-1.5b-instruct
 .venv/bin/python scripts/collect.py --config "$x/collect.json" \
   --artifact-root "$trial/artifacts" --version raw-trial --smoke 32 16 --engine vbl &amp;&amp;
-.venv/bin/python scripts/train.py --config "$x/greedy_finish/train.json" \
+.venv/bin/python scripts/train.py --config "$x/train/greedy_finish.json" \
   --source-version raw-trial --artifact-root "$trial/artifacts" --version trial1</code><button class="plain" data-action="snippet" aria-label="复制训练命令"><i data-icon="copy"></i></button></div>
-              <p>这里取前 32 道训练题和 16 道验证题。六种方法可以从 <code>raw-trial</code> 读取相同的原始推理 Token。换方法时只需替换训练配置，保留来源版本和产物根。特征、标签、补答与权重由各方法独立生成。把 <code>$x/greedy_finish/run.json</code> 复制到临时目录，将 <code>base</code> 改为原 base.json 的绝对路径，<code>predictor_version</code> 改为 trial1。用副本运行时指定 <code>--artifact-root "$trial/artifacts" --limit 39 --output "$trial/test"</code>。核对结果后清理本次临时目录。</p>
+              <p>这里取前 32 道训练题和 16 道验证题。六种方法可以从 <code>raw-trial</code> 读取相同的原始推理 Token。换方法时只需替换训练配置，保留来源版本和产物根。特征、标签、补答与权重由各方法独立生成。把 <code>$x/main.json</code> 复制到临时目录，将 <code>base</code> 改为原 base.json 的绝对路径，GreedyFinish 的 <code>predictor_version</code> 改为 trial1。用副本运行时指定 <code>--methods fixed round_robin greedy_finish --budgets 128 192 --artifact-root "$trial/artifacts" --limit 39 --output "$trial/test"</code>。核对结果后清理本次临时目录。</p>
               <h4 id="arch-custom-policy">怎样把自己的算法放回同一条流程？</h4>
               <p>在<a href="#integration">接入实战</a>中将调度策略切到 LeastServed。下载的脚本会包含<a href="#develop">算法开发</a>里的完整类定义。这个策略只读本轮快照，给累计输出最少的可运行请求发放最多两个 Token。修改 <code>decide()</code> 就可以试验另一种分配规则，数据读取、模型调用和评分代码都能沿用。</p>
               <p>无状态策略可以直接用 <code>reasoning_policy=LeastServed()</code>。需要维护跨步队列或按批预测时，改用 <code>reasoning_policy_factory</code>，在每批的 <code>prepare(batch)</code> 中创建新实例。两个参数只能选一个。比较两次归档时，先按样本键对齐，再看各题的分配、消耗、是否补答与最终得分。</p>
@@ -654,7 +675,7 @@ x=experiments/gsm8k/qwen2.5-1.5b-instruct
               </div>
               <p>在线生成和观测共享同一个请求、同一份基础权重与 KV。引擎只保留一个待采样向量，预测器读取副本。观测会占用计算时间，但不消耗输出额度。离线提取训练特征仍可单独使用 Transformers。</p>
               <p>显式观测只读已知前缀，零授权时也能完成 Prefill。生成 16 个 Token 后，观测只补读最后一个已提交的 Token。续额后从保存的向量采样第 17 个 Token，仍使用同一个请求和 KV。普通 <code>step()</code> 不会推动零授权请求。</p>
-              <p>GreedyFinish、KnapsackFinish 和 GreedyGain 从生成后端读取同一批请求的初始隐藏状态。首轮预测使用各自的预测头。GreedyFinish 随后复用分布，另两种方法在首次计划生效时固定整批配额。零配额题可能已完成观测 Prefill，推理输出为 0。LiveFinish 和 LiveCorrect 按已提交长度缓存各自的完成曲线。LiveCorrect 在自然 EOS 和合规概率上加入条件正确率，默认每轮最多 8 题各 16 Token。LiveGain 从当前隐藏状态预测 17 个端点的最终正确率，使用相对立即作答的净收益，每轮最多给 8 题各 16 Token。需要在注册后通过观测一次确定配额时，可在 Workflow 中使用 <code>DeferredFixed</code>。完整示例见源码中的 <code>docs/guides/backend.md</code>。</p>
+              <p>GreedyFinish、KnapsackFinish 和 GreedyGain 从生成后端读取同一批请求的初始隐藏状态。首轮预测使用各自的预测头。GreedyFinish 随后复用分布，另两种方法在首次计划生效时固定整批配额。零配额题可能已完成观测 Prefill，推理输出为 0。LiveFinish 和 LiveCorrect 按已提交长度缓存各自的完成曲线。LiveCorrect 在自然 EOS 和合规概率上加入条件正确率，默认每轮最多 8 题各 16 Token。LiveGain 从当前隐藏状态在 Qwen 示例中预测 33 个端点的最终正确率，使用相对立即作答的净收益，每轮最多给 8 题各 16 Token。需要在注册后通过观测一次确定配额时，可在 Workflow 中使用 <code>DeferredFixed</code>。完整示例见源码中的 <code>docs/guides/backend.md</code>。</p>
               <h4 id="arch-rounds">把决策和回放逐行对应</h4>
               <p>RoundRobin 先算还有几个可用位置，再排除已经有余额、仍有在途、暂停或结束的请求。符合条件的请求中，最久没拿到授权的优先。每次发放量受时间片、池中未分配量和请求剩余上限三者约束。</p>
               <table class="arch-table decisions"><thead><tr><th>快照序号</th><th>本轮发放</th><th>为什么选它</th></tr></thead><tbody>
@@ -903,7 +924,7 @@ finally:
           </div>
         </div>
         <div class="policy-list"></div>
-        <p class="caption"><i data-icon="info"></i>预测型方法需先准备匹配的模型和检查点。训练与实验配置见项目中的 docs/guides/dynamic.md。</p>
+        <p class="caption"><i data-icon="info"></i>预测型方法需先准备匹配的模型和检查点。训练与实验配置见项目中的 docs/guides/policy.md。</p>
       </div>
     </section>
     <section class="wrap chapter" id="reference">

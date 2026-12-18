@@ -81,8 +81,9 @@ QuerySnapshot 提供 `remaining`、`in_flight`、`consumed`、`hard_cap`、`life
 
 ## 策略工厂
 
-`vbl_policies.build_factory(method_id, *, checkpoint=None, **options)` 返回 `PolicyFactory`，可传给工作流。`fixed` 和 `round_robin` 免训练，其余六种方法的 `checkpoint` 指向各自版本的 `predictor.json` 文件。GreedyFinish、KnapsackFinish、GreedyGain、LiveCorrect 和 LiveGain 直接装配时还要传入 `model_sha256=fingerprint(model_files(model_dir))`。LiveFinish 的模型指纹由实验入口核对。六种方法线上都通过生成后端观测，不传 `encoder`。正式实验由装配层校验协议并传入方法需要的参数。详见[方法标识及各自参数](../policies/README.md)。
+`vbl_policies.build_factory(method_id, *, checkpoint=None, **options)` 返回 `PolicyFactory`，可传给工作流。`fixed` 和 `round_robin` 免训练，其余六种方法的 `checkpoint` 指向各自版本的 `predictor.json` 文件。六种学习型方法直接装配时均须传入 `model_sha256=fingerprint(model_files(model_dir))`。六种方法线上都通过生成后端观测，不传 `encoder`。正式实验由装配层校验协议并传入方法需要的参数。详见[方法标识及各自参数](../policies/README.md)。
 
+- 工厂可声明 `feature_requirement`，例如 `vbl.models.FeatureRequirement(("prompt_end", "committed_prefix"), width=predictor.width)`。Workflow 在正预算批次注册后、调度前检查 `runtime.backend_capabilities()`。`FeatureSpec` 表示后端提供的特征，`FeatureRequirement` 表示方法所需的特征。见[模型兼容性](../guides/model-compatibility.md)。
 - `PolicyFactory.needs_prompt` 决定批次成员是否携带模型实际使用的 Prompt IDs。`prepare(batch)` 在提交本批请求前返回 `PreparedPolicy`。
 - `PolicyBatch(members, budget, context_limit)` 传入按注册顺序的成员、推理池总额和上下文上限。`Member` 提供 `sample_id`、`query_id`、`hard_cap`、`prompt_ids`、`dataset_id` 和 `split`。
 - `PreparedPolicy(policy, method_id, allocations=None, track_prefixes=False, ...)` 包含本批决策器与装配统计。若提供 `allocations`，须按内部 Query ID 覆盖整个批次。`None` 表示注册前没有预定配额。可能是逐轮调度，也可能通过 `DeferredFixed` 在注册后一次确定。`track_prefixes=True` 时由 Runner 随已提交的 Token 增量维护前缀。
@@ -107,11 +108,11 @@ QuerySnapshot 提供 `remaining`、`in_flight`、`consumed`、`hard_cap`、`life
 | 参数 | 默认值和含义 |
 |---|---|
 | `reasoning_policy` | 两种策略参数均省略时使用 Fixed 均分。Fixed 显式配额使用样本 ID。传入已有策略实例时，调用者管理其跨批状态 |
-| `reasoning_policy_factory` | 每批独立装配，与 `reasoning_policy` 互斥。示例见[操作指南](../guides/dynamic.md) |
+| `reasoning_policy_factory` | 每批独立装配，与 `reasoning_policy` 互斥。示例见[操作指南](../guides/policy.md) |
 | `answer_budget` | 默认 `AnswerBudget.none()`。也可用 `guaranteed(max_tokens=16)`、`best_effort(pool_budget, max_tokens=16)` |
 | `finalization_mode` | `prompt_only` 或 `constrained`，默认前者 |
 | `reasoning_sampling`、`answer_sampling` | 独立 `Sampling(temperature=0, top_p=1, seed=0, ignore_eos=False)` |
-| `output_protocol` | 默认 `OutputProtocol("<think>", "</think>")`，传 `None` 关闭思考区过滤 |
+| `output_protocol` | 默认 `None` 表示普通文本。传 `OutputProtocol("<think>", "</think>")` 或 `OutputProtocol.from_config(model_config)` 启用相应模型的可见性规则 |
 | `finalize_on_policy_finish` | 默认 False，控制策略主动结束且答案无效时是否补答 |
 | `backend_id`、`event_dir`、`track_prefixes` | 默认 `"default"`、`None`、`False`。事件目录传入 Path，每个池独立记录 |
 | `decisions_only` | 默认 `False`。指定 `event_dir` 后可设为 `True` 只持久化决策记录 |

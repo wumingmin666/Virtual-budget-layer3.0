@@ -18,7 +18,7 @@ function setupSampling() {
   $("#raw-settings").textContent = "温度 "+raw.sampling.temperature+"  /  top-p "+raw.sampling.top_p+"  /  根种子 "+raw.seed+"  /  上限\u00a0"+raw.hard_cap;
   $("#raw-cost").textContent = "六种方法各自采集同样规模的数据需要 "+fmt(total*keys.length)+" 条基础轨迹。共享以后只生成 "+fmt(total)+" 条，减少约 "+(100-100/keys.length).toFixed(1)+"%。实际 GPU 时间还取决于各方法的特征提取、补答和训练。";
   const join = " \\\n  ";
-  const train = id => '"$py" scripts/train.py --config "$x/'+id+'/train.json"'+join+'--source-version raw-trial --artifact-root "$art"';
+  const train = id => '"$py" scripts/train.py --config "$x/train/'+id+'.json"'+join+'--source-version raw-trial --artifact-root "$art"';
   function choose(id) {
     const m = raw.methods[id];
     select("[data-raw-method]", "rawMethod", id);
@@ -51,9 +51,9 @@ function setupSampling() {
   draws.max = raw.samples_per_question;
   cap.max = raw.hard_cap;
   cap.value = 128;
-  const cases = [[80,true],[128,true],[180,true],[256,false]];
+  const cases = [[80,true],[128,true],[180,true],[raw.hard_cap,false]];
   $("#raw-bars").innerHTML = cases.map(([length,eos]) =>
-    '<div><span>'+length+(eos?" EOS":" 截尾")+'</span><div class="raw-track"><i style="width:'+length/256*100+'%"></i><b></b></div><strong></strong></div>'
+    '<div><span>'+length+(eos?" EOS":" 截尾")+'</span><div class="raw-track"><i style="width:'+length/raw.hard_cap*100+'%"></i><b></b></div><strong></strong></div>'
   ).join("");
   function project() {
     const n = +draws.value, h = +cap.value;
@@ -61,7 +61,7 @@ function setupSampling() {
     $("#raw-h").textContent = h+" Token";
     $$("#raw-bars>div").forEach((row,i) => {
       const [length,eos] = cases[i], visible = Math.min(length,h);
-      $("b",row).style.width = visible/256*100+"%";
+      $("b",row).style.width = visible/raw.hard_cap*100+"%";
       $("strong",row).textContent = visible+(eos && length <= h?" EOS":" 截尾");
     });
     $("#raw-visible").textContent = "完整库可读取 "+fmt(questions*n)+" 条，试采库可读取 "+19*n+" 条。原始记录保持不变。";

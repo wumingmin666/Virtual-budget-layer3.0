@@ -5,6 +5,7 @@ import json
 
 from vbl.models import LAST_HIDDEN
 
+from .feature_identity import verified_feature
 from .scheduling import positive
 
 
@@ -24,6 +25,7 @@ def read_weights(path, model_sha256, *, owner, name, schema):
     interval = positive(meta["interval"], "interval")
     cap = positive(meta["hard_cap"], "hard_cap")
     width = positive(spec["width"], "width")
+    verified_feature(meta, width)
     if cap % interval or spec["weights"] != "head.safetensors":
         raise ValueError(f"invalid {name} grid or checkpoint")
     payload = (path.parent / spec["weights"]).read_bytes()

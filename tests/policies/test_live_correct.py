@@ -8,7 +8,6 @@ import pytest
 from vbl import PoolSpec, QuerySpec, VBLRuntime
 from vbl.backends import FakeBackend, FakeRequest
 from vbl.control import Runner
-from vbl.errors import CapabilityError
 from vbl.models import LAST_HIDDEN, FeatureBatch, FeatureSpec
 from vbl_datasets import GSM8KAdapter
 from vbl_policies import Member, PolicyBatch, build_factory
@@ -66,9 +65,10 @@ def test_head_probabilities_do_not_reuse_invalid_eos():
     t = pytest.importorskip("torch")
     from vbl_policies.live_correct.predictor.model import head, probabilities
 
-    net = head(1536, 16, 128, 0.1)
-    assert sum(p.numel() for p in net.parameters()) == 200993
-    assert net(t.ones(2, 1536)).shape == (2, 33)
+    width = 256
+    net = head(width, 16, 128, 0.1)
+    assert sum(p.numel() for p in net.parameters()) == (width + 1) * 128 + 129 * 33
+    assert net(t.ones(2, width)).shape == (2, 33)
     p = t.tensor([[0.1, 0.2, 0.5, 0.6, 0.2, 0.4, 0.7, 0.9, 0.8]])
     q, _, _, valid, curve = probabilities(t.logit(p))
     assert curve[0].tolist() == pytest.approx([0.016, 0.0736, 0.2752, 0.43072])
@@ -90,8 +90,7 @@ def test_protocol_and_runtime_guards(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="fingerprint"):
         prepare_options(cfg, meta, None, "b", {}, None)
     monkeypatch.delenv("VLLM_USE_V2_MODEL_RUNNER")
-    with pytest.raises(CapabilityError):
-        prepare_options(cfg, meta, None, "a", {}, None)
+    assert prepare_options(cfg, meta, None, "a", {}, None) == {"model_sha256": "a"}
     cfg["evaluation"]["strict"] = True
     with pytest.raises(ValueError, match="scoring"):
         prepare_options(cfg, meta, None, "a", {}, None)
@@ -140,6 +139,7 @@ def test_training_selects_reproducible_head_and_loads_without_encoder(tmp_path):
         interval=4,
         hard_cap=8,
         representation=LAST_HIDDEN,
+        feature_spec=FeatureSpec(3).identity(),
         fit=dict(network=dict(hidden_dim=4, dropout=0.5), training=params),
     )
     spec, report = train(tmp_path, dict(train=data, selection=data), meta)
@@ -200,7 +200,9 @@ def test_inference_uses_committed_positions_and_correctness_for_ranking():
             return FeatureBatch(rows, (0, 1), logits)
 
     backend = Backend()
-    backend.capabilities = replace(backend.capabilities, model_features=(FeatureSpec(5),))
+    backend.capabilities = replace(
+        backend.capabilities, sample_recovery=True, model_features=(FeatureSpec(5),)
+    )
     members = (Member("a", "a", 32, (1,)), Member("b", "b", 32, (2, 3)))
     policy = LiveCorrectPolicy(net).prepare(PolicyBatch(members, 16, 1024)).policy
     with VBLRuntime(backend) as rt:

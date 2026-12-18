@@ -27,7 +27,7 @@ def build_factory(
 ) -> PolicyFactory:
     if method_id not in METHODS:
         raise ValueError(f"unknown method: {method_id}")
-    for key in ("quantum", "capacity", "window"):
+    for key in ("quantum", "capacity", "window", "allocation_step"):
         if key in options:
             positive(options[key], key)
     if method_id in LEARNED:

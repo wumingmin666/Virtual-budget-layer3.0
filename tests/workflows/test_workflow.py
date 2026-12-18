@@ -122,9 +122,17 @@ def test_zero_budgets(rt):
 
 
 def test_thinking_state(rt):
+    from vbl_workflows import OutputProtocol
+
     scripts = {"a": r"\boxed{5}", "b": r"\boxed{6}</think>answer \boxed{7}"}
     model = ScriptedModelAdapter(scripts, {"a": "1"}, assistant_prefix="<think>\n")
-    wf = ReasoningWorkflow(rt, model, NumericTask(), answer_budget=AnswerBudget.guaranteed(4))
+    wf = ReasoningWorkflow(
+        rt,
+        model,
+        NumericTask(),
+        answer_budget=AnswerBudget.guaranteed(4),
+        output_protocol=OutputProtocol(),
+    )
     a, b = wf.run(inputs("ab"), reasoning_budget=80, reasoning_hard_cap=40).predictions
     assert a.reasoning_answer.status == "thinking" and a.final_answer.canonical == "1"
     assert "</think>" in model.decode(a.finalization.input_ids)

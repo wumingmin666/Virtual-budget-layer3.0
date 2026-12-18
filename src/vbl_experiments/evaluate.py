@@ -24,7 +24,7 @@ def main():
     split = metadata["dataset"]["split"]
     if split not in ("test", "development"):
         raise ValueError("unexpected evaluation partition")
-    cfg = resolve(args.config, paths, split)
+    cfg = resolve(args.config, paths, split, inspection=True)
     if metadata["sha256"] != cfg["dataset"]["sha256"]:
         raise ValueError("wrong evaluation dataset")
     if metadata.get("limit"):

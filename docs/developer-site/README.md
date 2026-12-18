@@ -2,7 +2,7 @@
 
 用浏览器直接打开 [dist/index.html](dist/index.html)。静态部署时保留整个 `dist/` 目录，所有脚本、样式、图示和字体均可离线加载。
 
-分享单文件版本时，在项目根目录运行 `python3 docs/developer-site/export_guide.py`，将生成的 `docs/VBL-Runtime-Guide.html` 交给读者即可。该命令还会将静态站点打包为 `docs/VBL-Runtime-Site.zip`。网页的演示和代码下载可独立使用，运行 Python 示例仍需项目源码。
+分享单文件版本时，在项目根目录运行 `python3 docs/developer-site/export_guide.py`，将生成的 `dist/VBL-Runtime-Guide.html` 交给读者即可。该命令还会将静态站点打包为 `dist/VBL-Runtime-Site.zip`。可用 `--output` 指定项目外的导出目录。网页的演示和代码下载可独立使用，运行 Python 示例仍需项目源码。
 
 ## 项目与实验
 

@@ -1,5 +1,6 @@
 """Bundle the static developer guide for offline sharing. Standard library only."""
 
+import argparse
 import base64
 import re
 from pathlib import Path
@@ -40,7 +41,11 @@ def render() -> str:
 
 
 if __name__ == "__main__":
-    destination = DIST.parent.parent / "VBL-Runtime-Guide.html"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=DIST.parents[2] / "dist")
+    output = parser.parse_args().output
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / "VBL-Runtime-Guide.html"
     destination.write_text(render(), encoding="utf-8")
     print(destination)
 

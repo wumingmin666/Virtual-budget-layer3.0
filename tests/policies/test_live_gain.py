@@ -5,8 +5,7 @@ import math
 
 import pytest
 
-from vbl.errors import CapabilityError
-from vbl.models import LAST_HIDDEN
+from vbl.models import LAST_HIDDEN, FeatureSpec
 from vbl_policies import build_factory
 from vbl_policies.live_gain import LiveGainPredictor, prepare_options
 from vbl_policies.live_gain.protocol import protocol
@@ -28,9 +27,6 @@ def test_protocol_binds_answering_but_not_hard_cap(monkeypatch, tmp_path):
     meta = dict(**spec, hard_cap=256, model_sha256="sha")
     flow["reasoning_hard_cap"] = 192
     monkeypatch.delenv("VLLM_USE_V2_MODEL_RUNNER", raising=False)
-    with pytest.raises(CapabilityError):
-        prepare_options(cfg, meta, None, "sha", {}, None)
-    monkeypatch.setenv("VLLM_USE_V2_MODEL_RUNNER", "0")
     assert prepare_options(cfg, meta, None, "sha", {}, None) == {"model_sha256": "sha"}
     flow["reasoning_hard_cap"] = 272
     with pytest.raises(ValueError, match="coverage"):
@@ -81,6 +77,7 @@ def test_trajectory_alignment_selection_and_inference(tmp_path):
         method_id="live_gain",
         model_sha256="sha",
         representation=LAST_HIDDEN,
+        feature_spec=FeatureSpec(3).identity(),
         hard_cap=256,
         interval=16,
         samples_per_question=2,

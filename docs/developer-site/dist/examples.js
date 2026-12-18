@@ -2,6 +2,7 @@
 const experimentPlans = {
   "main": {
     "config": "main.json",
+    "selected": [],
     "names": [
       "Fixed",
       "RoundRobin",
@@ -24,7 +25,8 @@ const experimentPlans = {
     ]
   },
   "fake": {
-    "config": "fixed/fake.json",
+    "config": "fake.json",
+    "selected": [],
     "names": [
       "Fixed",
       "RoundRobin"
@@ -41,7 +43,10 @@ const experimentPlans = {
     ]
   },
   "fixed": {
-    "config": "fixed/run.json",
+    "config": "main.json",
+    "selected": [
+      "fixed"
+    ],
     "names": [
       "Fixed"
     ],
@@ -57,11 +62,16 @@ const experimentPlans = {
     ]
   },
   "greedy_finish": {
-    "config": "greedy_finish/run.json",
+    "config": "main.json",
+    "selected": [
+      "fixed",
+      "round_robin",
+      "greedy_finish"
+    ],
     "names": [
-      "GreedyFinish",
+      "Fixed",
       "RoundRobin",
-      "Fixed"
+      "GreedyFinish"
     ],
     "learned": 1,
     "budgets": [
@@ -77,13 +87,13 @@ const experimentPlans = {
 };
 const rawSampling = {
   "experiment": "experiments/gsm8k/qwen2.5-1.5b-instruct",
-  "version": "raw-v1",
+  "version": "final-v1",
   "splits": {
     "train": 6000,
     "validation": 700
   },
   "samples_per_question": 20,
-  "hard_cap": 256,
+  "hard_cap": 1024,
   "seed": 1301,
   "engine": "vbl",
   "save_text": true,
@@ -95,45 +105,45 @@ const rawSampling = {
   "methods": {
     "greedy_finish": {
       "name": "GreedyFinish",
-      "source": "raw-v1",
-      "version": "study-1",
+      "source": "final-v1",
+      "version": "final-1",
       "draws_per_question": 20,
-      "hard_cap": 256
+      "hard_cap": 512
     },
     "knapsack_finish": {
       "name": "KnapsackFinish",
-      "source": "raw-v1",
-      "version": "study-1",
+      "source": "final-v1",
+      "version": "final-1",
       "draws_per_question": 20,
-      "hard_cap": 256
+      "hard_cap": 512
     },
     "greedy_gain": {
       "name": "GreedyGain",
-      "source": "raw-v1",
-      "version": "study-1",
+      "source": "final-v1",
+      "version": "final-1",
       "draws_per_question": 20,
-      "hard_cap": 256
+      "hard_cap": 512
     },
     "live_finish": {
       "name": "LiveFinish",
-      "source": "raw-v1",
-      "version": "study-1",
+      "source": "final-v1",
+      "version": "final-1",
       "draws_per_question": 20,
-      "hard_cap": 256
+      "hard_cap": 512
     },
     "live_correct": {
       "name": "LiveCorrect",
-      "source": "raw-v1",
-      "version": "study-1",
+      "source": "final-v1",
+      "version": "final-1",
       "draws_per_question": 20,
-      "hard_cap": 256
+      "hard_cap": 512
     },
     "live_gain": {
       "name": "LiveGain",
-      "source": "raw-v1",
-      "version": "study-1",
+      "source": "final-v1",
+      "version": "final-1",
       "draws_per_question": 20,
-      "hard_cap": 256
+      "hard_cap": 512
     }
   }
 };

@@ -10,11 +10,11 @@ from typing import Any, Protocol
 
 from vbl import Finish, PoolSnapshot, Reason
 from vbl.control import PolicyContext, PolicyDecision
-from vbl.models import FeatureBatch, FeatureRequest
+from vbl.models import FeatureBatch, FeatureRequest, FeatureRequirement
 
 from ..preparation import PolicyBatch, PreparedPolicy
 from .optimization import knapsack, rank_plan
-from .scheduling import candidates, grants, positive
+from .scheduling import candidate_step, candidates, grants, positive
 
 
 @dataclass(frozen=True)
@@ -42,8 +42,12 @@ class RollingPolicy:
         quantum: int = 16,
         capacity: int = 32,
         *,
+        allocation_step: int | None = None,
         cache_predictions: bool = True,
     ):
+        self.feature_requirement = FeatureRequirement(
+            ("prompt_end", "committed_prefix"), width=getattr(model, "width", None)
+        )
         self.model = model
         self.quantum = positive(quantum, "quantum")
         self.capacity = positive(capacity, "capacity")
@@ -52,6 +56,7 @@ class RollingPolicy:
             raise ValueError("incompatible predictor interval, cap or quantum")
         if type(cache_predictions) is not bool:
             raise ValueError("cache_predictions must be boolean")
+        self.allocation_step = candidate_step(self.interval, allocation_step, model.cap)
         self.cache_predictions = cache_predictions
 
     def value_row(self, prediction: ForecastRow) -> ForecastRow:
@@ -103,7 +108,7 @@ class _Session:
         keys = {
             k: FeatureRequest(k, s.queries[k].consumed)
             for k, limit in limits.items()
-            if limit >= self.config.interval
+            if limit >= self.config.allocation_step
         }
         return limits, keys
 
@@ -152,7 +157,10 @@ class _Session:
         curves = {
             k: {
                 0: 0.0,
-                **{i * step: p for i, p in enumerate(forecasts.get(k, ())[: limits[k] // step], 1)},
+                **{
+                    h: forecasts[k][h // step - 1]
+                    for h in range(cfg.allocation_step, limits[k] + 1, cfg.allocation_step)
+                },
             }
             for k in limits
         }
@@ -169,6 +177,7 @@ class _Session:
             prediction_calls=int(bool(updated)),
             curves=forecasts,
             interval=step,
+            allocation_step=cfg.allocation_step,
             limits=limits,
             planned=plan,
             selected=tuple(op.query_id for op in ops),

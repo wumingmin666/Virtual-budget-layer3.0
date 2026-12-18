@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import resolve
 from .dataset import batches_for, questions
-from .manifest import DEFAULT, ROOT, read
+from .manifest import ROOT, read
 from .protocol import partition, training_identity
 from .resources import add_paths, child, roots
 
@@ -27,12 +27,12 @@ def check_unique(parts):
 
 
 def audit(path, paths):
-    cfg = resolve(path, paths)
+    cfg = resolve(path, paths, inspection=True)
     ds = read(ROOT / "configs/datasets" / (cfg["dataset_id"] + ".json"))
     manifest = read(child(ROOT / "configs/datasets", ds["manifest"]))
     parts = {}
     for split in manifest["splits"]:
-        spec = resolve(path, paths, split)["dataset"]
+        spec = resolve(path, paths, split, inspection=True)["dataset"]
         parts[split] = batches_for(spec, cfg["batch_size"])
     check_unique(parts)
     index = {k: questions(parts[k]) for k in ("train", "validation")}
@@ -44,7 +44,7 @@ def audit(path, paths):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=DEFAULT)
+    parser.add_argument("--config", type=Path, required=True)
     add_paths(parser)
     args = parser.parse_args()
     print(audit(args.config, roots(vars(args))))

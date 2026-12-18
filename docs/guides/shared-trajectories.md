@@ -4,10 +4,12 @@
 
 ## 1. 先确定需要多少轨迹
 
-- [公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)指定 `raw-v1`，6,000 道训练题和 700 道验证题，每题 20 条、每条最多 256 Token。根种子为 1301。采集命令的 `--version` 改变输出版本。
+- [公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)指定 `final-v1`，6,000 道训练题和 700 道验证题，每题 20 条、Qwen 每条最多 1024 Token，DeepSeek 最多 3072 Token。根种子为 1301。采集命令的 `--version` 改变输出版本。
 - [基础采样参数](../../configs/sampling/reasoning.json)供采集和正式推理共同使用。采集使用实际渲染的完整输入，不做补答和评分。正式推理和补答设置见[工作流](../../configs/workflows/reasoning.json)。
 - [方法配置](../../configs/predictors/greedy_finish/qwen2.5-1.5b-instruct.json)中的 `data.draws_per_question` 和 `data.hard_cap` 控制使用范围。若每题只取 8 条、上限 128，读取器按编号取前 8 条并裁剪到 128。较晚才出现的 EOS 对该方法不可见。申请超出库容量时会给出所需量与可用量。
-- [训练配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/train.json)中的 `trajectory_version` 选择原始库，`version` 指定 Predictor 版本。可用 `--source-version` 和 `--version` 分别覆盖。实验的单题上限须在预测器覆盖范围内。
+- [训练配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/train/greedy_finish.json)中的 `trajectory_version` 选择原始库，`version` 指定 Predictor 版本。可用 `--source-version` 和 `--version` 分别覆盖。实验的单题上限须在预测器覆盖范围内。
+
+训练入口默认在 `configs/predictors` 下读取 `train/<method>.json` 中 `training` 所指的 JSON。试训时可传 `--predictor-config-root "$trial/predictors"` 从项目外同样的相对目录结构读取配置。该选项仅影响输入参数，方法和模型归属校验仍然生效，权重、缓存与轨迹的保存位置由 `--artifact-root` 控制。
 
 ## 2. 小规模试采和试训
 
@@ -37,20 +39,20 @@ art="$trial/artifacts"
 `--check` 只读预检。实际采集共生成 380 条，默认走补丁版 VBL。也可在独立进程使用 `PYTHONPATH=.deps/vllm-clean:src` 和 `--engine native` 采集，设置独立版本，`--sequences` 和 `--memory` 控制原生并发及显存比例。相同种子不保证不同引擎的输出相同。中断后用原参数重试，已完成分片会核验摘要并跳过。
 
 ```bash
-"$py" scripts/train.py --config "$x/greedy_finish/train.json" --source-version raw-trial \
+"$py" scripts/train.py --config "$x/train/greedy_finish.json" --source-version raw-trial \
   --artifact-root "$art" --prepare-only
-"$py" scripts/train.py --config "$x/greedy_finish/train.json" --source-version raw-trial \
+"$py" scripts/train.py --config "$x/train/greedy_finish.json" --source-version raw-trial \
   --artifact-root "$art" --version trial1
-"$py" scripts/train.py --config "$x/greedy_finish/train.json" --source-version raw-trial \
+"$py" scripts/train.py --config "$x/train/greedy_finish.json" --source-version raw-trial \
   --artifact-root "$art" --version trial2
 ```
 
 第一步可省略，正常训练自动准备缺少的材料。12 题用于训练，7 道验证题按 ID 排序后分成 4 题选模、3 题独立回放。特征与标签只覆盖训练和选模题。注意输出的 `created` 或 `reused`。更换学习率、训练种子或权重版本时无需再次生成轨迹。只改预测间隔时，初始特征可复用，软标签按新间隔重算。
 
-默认训练不会发起采集。若希望缺失时自动采集，可以在新的临时根上单独执行下面的命令。指定的采集配置版本必须与来源版本相同。省略 `--auto-collect` 后的配置路径时使用方法目录上一级的 `collect.json`。试采必须显式传入 `--smoke`，仅修改版本名不会缩小采集规模。
+默认训练不会发起采集。若希望缺失时自动采集，可以在新的临时根上单独执行下面的命令。指定的采集配置版本必须与来源版本相同。省略 `--auto-collect` 后的配置路径时使用train 目录上一级的 `collect.json`。试采必须显式传入 `--smoke`，仅修改版本名不会缩小采集规模。
 
 ```bash
-"$py" scripts/train.py --config "$x/greedy_finish/train.json" \
+"$py" scripts/train.py --config "$x/train/greedy_finish.json" \
   --auto-collect "$x/collect.json" --smoke 12 7 \
   --artifact-root "$trial/auto-artifacts" --version trial-auto
 ```
@@ -63,11 +65,11 @@ art="$trial/artifacts"
 
 ```bash
 for m in knapsack_finish live_finish live_correct greedy_gain live_gain; do
-  "$py" scripts/train.py --config "$x/$m/train.json" --source-version raw-trial \
+  "$py" scripts/train.py --config "$x/train/$m.json" --source-version raw-trial \
     --artifact-root "$art" --check || break
-  "$py" scripts/train.py --config "$x/$m/train.json" --source-version raw-trial \
+  "$py" scripts/train.py --config "$x/train/$m.json" --source-version raw-trial \
     --artifact-root "$art" --prepare-only || break
-  "$py" scripts/train.py --config "$x/$m/train.json" --source-version raw-trial \
+  "$py" scripts/train.py --config "$x/train/$m.json" --source-version raw-trial \
     --artifact-root "$art" --version trial1 || break
 done
 ```
@@ -80,6 +82,8 @@ done
 | [LiveCorrect](../policies/live_correct.md) | 前缀状态、自然答案合规性及条件正确性 | 否 |
 | [GreedyGain](../policies/greedy_gain.md) | 输入末位特征、固定预算端点的配对评分 | 按需 |
 | [LiveGain](../policies/live_gain.md) | 前缀状态、相对预算端点的配对评分及掩码 | 按需 |
+
+六种方法使用相同的[离线提取代码](../../src/vbl_policies/common/hidden.py)，各自持有缓存与权重。`metadata.feature_spec` 记录特征名及版本、宽度和精度，作为特征缓存键的一部分。旧预测器缺少此字段时，使用匹配的原始库并指定新预测器版本重训，详见[模型兼容性与验收](model-compatibility.md)。
 
 三种 Live 方法各自按轨迹和位置保存 BF16 特征，拟合时内存映射读取。LiveFinish 直接从长度与 EOS 构造监督张量。LiveCorrect 只标注自然结束的答案，截尾保留未知，格式无效时不监督条件正确性。
 
@@ -105,16 +109,27 @@ done
 ```bash
 key=gsm8k/qwen2.5-1.5b-instruct
 pred="$art/predictors/$key/greedy_finish/trial1"
-"$py" -m tools.policies.greedy_finish.replay --predictor "$pred" --output "$trial/replay.json"
+"$py" -m tools.policies.greedy_finish.replay --rates 128 192 --predictor "$pred" --output "$trial/replay.json"
 "$py" -m tools.policies.greedy_finish.diagnostics "$trial" --predictor "$pred" \
   --training-only --output "$trial/diagnostics.json"
 ```
 
-现有命令行回放工具覆盖 GreedyFinish、LiveCorrect、GreedyGain 和 LiveGain。预测器应放在上表所示的标准目录中，回放工具据此定位原始版本和私有缓存。首次回放从对应模型提取留出题的初始状态，单独缓存，后续回放复用。LiveCorrect 和两个 Gain 方法的回放命令见各自方法文档。`--source` 指向公共原始版本目录。使用非标准的训练配置时，另传 `--config` 指向对应的训练 JSON。真实在线推理只需发布权重、运行配置和对应的基础模型，不读取训练原始库。试验结束后汇总结果，再清理本次创建的临时目录。
+独立回放没有运行清单，必须显式传入 `--rates`。GreedyFinish 全量配对诊断从运行清单读取预算、种子和批大小，要求 Fixed、RoundRobin 与 GreedyFinish 三方法对照。其回放消融仍按 capacity 32 配 quantum 8、16、32 及 capacity 2 配 quantum 16，分别准备 `replay-<capacity>-<rate>-<quantum>.json`。
+
+现有命令行回放工具覆盖 GreedyFinish、LiveCorrect、GreedyGain 和 LiveGain。预测器应放在上表所示的标准目录中，回放工具据此定位原始版本和私有缓存。首次回放从对应模型提取留出题的初始状态，单独缓存，后续回放复用。LiveCorrect 和两个 Gain 方法可按下例回放。`--source` 指向公共原始版本目录。使用非标准的训练配置时，另传 `--config` 指向对应的训练 JSON。真实在线推理只需发布权重、运行配置和对应的基础模型，不读取训练原始库。试验结束后汇总结果，再清理本次创建的临时目录。
+
+沿用上面的 Qwen 试训目录，预算示例可自行调整。
+
+```bash
+for m in greedy_gain live_correct live_gain; do
+  "$py" -m "tools.policies.$m.replay" --predictor "$art/predictors/$key/$m/trial1" \
+    --source "$art/trajectories/$key/raw-trial" --rates 128 192 --output "$trial/$m-replay.json" || break
+done
+```
 
 ## 4. 增量采集
 
-将原采集配置复制为同级新文件，令 `version` 为 `raw-v2`，`collection.parent_version` 为 `raw-v1`，`collection.samples_per_question` 为目标总量，例如 30。对新配置先运行 `scripts/collect.py --config ... --check`，核对预计新增条数，去掉 `--check` 才会实际生成。
+将原采集配置复制为同级新文件，令 `version` 为 `final-v2`，`collection.parent_version` 为 `final-v1`，`collection.samples_per_question` 为目标总量，例如 30。对新配置先运行 `scripts/collect.py --config ... --check`，核对预计新增条数，去掉 `--check` 才会实际生成。
 
 保持题目、模型、生成设置、根种子、上限、文本保存开关和引擎执行参数一致。若原始库是试采，需传入相同的 `--smoke` 规模。只写入新增编号的增量文件，子版本通过父清单摘要读取旧记录。归档时保留所有被引用的版本。提高长度上限、更换模型或修改生成协议需要新的独立采集版本。
 
@@ -123,8 +138,10 @@ pred="$art/predictors/$key/greedy_finish/trial1"
 | 原有用法 | 现在的操作 |
 |---|---|
 | 为每种方法执行 `<method>/collect.json` | 每个数据集和模型使用实验目录的 `collect.json`，按版本采集一次 |
-| 在训练配置中填写公共采样次数、根种子或分区大小 | 将这些字段放在公共 `collection` 中。方法在 `data` 中选择使用范围，在 `train.json` 中设置 `trajectory_version` |
+| 在训练配置中填写公共采样次数、根种子或分区大小 | 将这些字段放在公共 `collection` 中。方法在 `data` 中选择使用范围，在 `train/<method>.json` 中设置 `trajectory_version` |
 | 训练时用一个版本名指代所有产物 | 例如 `--source-version raw-trial --version trial1`。运行配置引用 `trial1` |
 | 回放时传入旧特征或方法轨迹目录 | 传入 `--predictor`。原始库另存时用 `--source` 指向同名原始版本目录，内容摘要必须一致 |
 
 先检查原始库的 `manifest.json`。已经按 `raw_trajectory_v1` 发布且能通过校验的库可以继续使用。只有长度、方法标签或旧 `source.json` 的记录无法恢复完整的输入和生成过程。保留原目录，使用未占用的版本号重新采集和训练。旧权重若缺少共享来源标识，也需重新训练。程序不会转换、覆盖或删除旧文件。
+
+原始采集按完整提示加采样上限检查上下文。需要补答的离线训练按最长提示、训练上限、最坏关闭指令与补答预算预检。在线运行按本次单题上限独立预检。改变实际提示必须另建原始库版本，禁止沿用旧标签和预测头。

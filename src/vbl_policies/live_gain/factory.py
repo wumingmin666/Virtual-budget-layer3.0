@@ -1,9 +1,6 @@
 """Bind the observation protocol and the full final-answer protocol."""
 
-import os
 from pathlib import Path
-
-from vbl.errors import CapabilityError
 
 from .policy import LiveGainPolicy
 from .predictor import LiveGainPredictor
@@ -15,8 +12,6 @@ def prepare_options(cfg, meta, model_dir, model_sha, options, generation_protoco
         raise ValueError("LiveGain task, sampling or scoring protocol mismatch")
     if cfg["workflow"]["reasoning_hard_cap"] > meta["hard_cap"]:
         raise ValueError("LiveGain cap exceeds trained coverage")
-    if cfg["model"]["backend"] != "vllm" or os.getenv("VLLM_USE_V2_MODEL_RUNNER") != "0":
-        raise CapabilityError("LiveGain requires patched vLLM with VLLM_USE_V2_MODEL_RUNNER=0")
     if not model_sha or meta.get("model_sha256") != model_sha:
         raise ValueError("LiveGain model fingerprint mismatch")
     return {"model_sha256": model_sha}
@@ -28,7 +23,14 @@ def load(
     capacity: int = 8,
     *,
     model_sha256: str,
+    allocation_step: int | None = None,
     cache_predictions: bool = True,
 ) -> LiveGainPolicy:
     model = LiveGainPredictor(checkpoint, model_sha256)
-    return LiveGainPolicy(model, quantum, capacity, cache_predictions=cache_predictions)
+    return LiveGainPolicy(
+        model,
+        quantum,
+        capacity,
+        allocation_step=allocation_step,
+        cache_predictions=cache_predictions,
+    )

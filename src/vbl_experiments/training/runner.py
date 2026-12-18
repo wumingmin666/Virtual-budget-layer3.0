@@ -15,6 +15,12 @@ from .preparation import check_params, train_shared
 def train():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument(
+        "--predictor-config-root",
+        type=Path,
+        default=ROOT / "configs/predictors",
+        help="model-specific predictor JSON directory, independent of output storage",
+    )
     parser.add_argument("--source-version", help="override the shared trajectory version")
     parser.add_argument("--version", help="new predictor version")
     parser.add_argument("--check", action="store_true")
@@ -32,7 +38,7 @@ def train():
     name = cfg["policy"]
     if name not in LEARNED or cfg["model"]["backend"] != "vllm":
         parser.error("expected a learned policy and vllm configuration")
-    params = read(child(ROOT / "configs/predictors", cfg["training"] + ".json"))
+    params = read(child(args.predictor_config_root, cfg["training"] + ".json"))
     if params["method_id"] != name or params["model"] != cfg["model_id"]:
         parser.error("wrong model or training owner")
     method = import_module("vbl_policies." + name + ".training")

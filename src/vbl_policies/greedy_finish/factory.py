@@ -10,8 +10,8 @@ from vbl.control import PolicyContext, PolicyDecision
 from vbl.models import FeatureRequest
 
 from ..common.initial import (
-    INITIAL_SOURCE,
     initial_options,
+    initial_requirement,
     initial_rows,
     prompt_states,
     validate_batch,
@@ -28,7 +28,7 @@ def prepare_options(cfg, meta, model_dir, model_sha, options, generation_protoco
         raise ValueError("greedy_finish: prompt or sampling protocol mismatch")
     if cfg["workflow"]["reasoning_hard_cap"] > meta["hard_cap"]:
         raise ValueError("greedy_finish: requested cap exceeds trained coverage")
-    return initial_options(cfg, meta, model_sha)
+    return initial_options(meta, model_sha)
 
 
 class _Session:
@@ -75,9 +75,9 @@ class _Session:
 
 class Factory:
     needs_prompt = True
-    feature_source = INITIAL_SOURCE
 
     def __init__(self, model: GreedyFinishPredictor, quantum: int, capacity: int):
+        self.feature_requirement = initial_requirement(model)
         self.model = model
         self.config = GreedyFinishConfig(quantum, capacity)
 

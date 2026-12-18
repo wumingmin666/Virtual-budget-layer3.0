@@ -1,0 +1,23 @@
+{
+  "schema_version": 3,
+  "setting_id": "gsm8k-deepseek-r1-distill-qwen-1.5b-final-v1",
+  "dataset": "gsm8k",
+  "model": "deepseek-r1-distill-qwen-1.5b",
+  "backend": "vllm",
+  "task": "numeric_final",
+  "evaluation": "numeric",
+  "workflow": "reasoning",
+  "batch_size": 32,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "record_level": "basic",
+  "runtime": {
+    "max_model_len": 4096
+  },
+  "workflow_overrides": {
+    "reasoning_hard_cap": 1536
+  }
+}

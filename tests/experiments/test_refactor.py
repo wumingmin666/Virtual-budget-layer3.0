@@ -7,8 +7,10 @@ import pytest
 from vbl_experiments import evaluate, runner
 from vbl_experiments.config import resolve
 from vbl_experiments.dataset import load_data
-from vbl_experiments.manifest import DEFAULT, digest, model_files, read
+from vbl_experiments.manifest import ROOT, digest, model_files, read
 from vbl_experiments.resources import child, existing, protect_output, roots
+
+DEFAULT = ROOT / "experiments/gsm8k/qwen2.5-1.5b-instruct/main.json"
 
 
 def test_resource_precedence_and_readonly(tmp_path, monkeypatch):
@@ -46,7 +48,7 @@ def test_default_directories_accept_local_files(tmp_path, monkeypatch):
     for key in ("VBL_MODEL_ROOT", "VBL_DATA_ROOT"):
         monkeypatch.delenv(key, raising=False)
     paths = roots(project=tmp_path)
-    cfg = resolve(DEFAULT, paths)
+    cfg = resolve(DEFAULT, paths, inspection=True)
     questions = tmp_path / "data/gsm8k/processed/v1/test.jsonl"
     model = tmp_path / "models/llm/Qwen2.5-1.5B-Instruct"
     assert cfg["dataset"]["path"] == str(questions)
@@ -74,8 +76,8 @@ def matrix(tmp_path, monkeypatch):
     p.write_text('{"question":"one","answer":"#### 1"}\n' * 3)
     cfg["dataset"].update(path=str(p), sha256=digest(p), samples=3)
     cfg.update(batch_size=2, seeds=[0], reasoning_budgets_per_query=[16])
-    monkeypatch.setattr(runner, "resolve", lambda *args: cfg)
-    monkeypatch.setattr(evaluate, "resolve", lambda *args: cfg)
+    monkeypatch.setattr(runner, "resolve", lambda *args, **kwargs: cfg)
+    monkeypatch.setattr(evaluate, "resolve", lambda *args, **kwargs: cfg)
     return cfg
 
 
@@ -83,7 +85,11 @@ def test_three_levels(tmp_path, matrix, monkeypatch):
     snapshots = []
     for level in ["basic", "decision", "trace"]:
         out = tmp_path / level
-        monkeypatch.setattr(sys, "argv", ["run.py", "--output", str(out), "--record-level", level])
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["run.py", "--config", str(DEFAULT), "--output", str(out), "--record-level", level],
+        )
         runner.main()
         cell = out / "runs/round_robin/budget-16/seed-0"
         rows = map(json.loads, (cell / "predictions.jsonl").read_text().splitlines())
@@ -110,7 +116,7 @@ def test_three_levels(tmp_path, matrix, monkeypatch):
 
 def test_cli_resume_and_rescore(tmp_path, monkeypatch, matrix):
     out = tmp_path / "results"
-    argv = ["run.py", "--output", str(out)]
+    argv = ["run.py", "--config", str(DEFAULT), "--output", str(out)]
     monkeypatch.setattr(sys, "argv", argv)
     runner.main()
     assert read(out / "completed.json")["cells"] == 2
@@ -202,6 +208,7 @@ def test_native_batch_processing_without_gpu(monkeypatch):
 
         def add_request(self, rid, prompt, params):
             assert params.max_tokens == 2 and not params.detokenize
+            assert params.ignore_eos and params.stop_token_ids == [6, 9]
             submitted.append((rid, prompt["prompt_token_ids"], params.seed))
             pending.append(rid)
             assert len(pending) <= 2
@@ -223,7 +230,7 @@ def test_native_batch_processing_without_gpu(monkeypatch):
     with native_requests(
         dict(path="model", dtype="auto", max_model_len=64),
         dict(max_num_seqs=2, memory=0.5),
-        dict(sampling={}, hard_cap=2),
+        dict(sampling={"ignore_eos": False}, eos_ids=[6, 9], hard_cap=2),
     ) as run:
         result = list(run([("a", 0, [1], 40), ("b", 0, [2], 41), ("a", 1, [1], 42)]))
     assert result == [("b", 0, [5, 6], False), ("a", 1, [5, 6], False), ("a", 0, [5, 6], True)]

@@ -59,6 +59,8 @@ class GenerationRequest:
     def __post_init__(self) -> None:
         if not isfinite(self.temperature) or self.temperature < 0 or not 0 < self.top_p <= 1:
             raise ValueError("invalid sampling parameters")
+        if type(self.ignore_eos) is not bool:
+            raise ValueError("ignore_eos must be a boolean")
         if type(self.seed) is not int or self.seed < 0:
             raise ValueError("invalid seed")
         if self.prompt is not None and (not isinstance(self.prompt, str) or not self.prompt):

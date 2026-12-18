@@ -208,10 +208,10 @@ const filterNames={none:"无预测",initial:"开局预测",live:"逐轮预测"};
 $(".policy-list").innerHTML=methods.map(([name,title,id,type,body])=>{
   const options=id==="round_robin"?", quantum=16, capacity=2":"";
   const code=type==="none"?'from vbl_policies import build_factory\n\nfactory = build_factory("'+id+'"'+options+')':
-    'PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0 .venv/bin/python scripts/run.py --check --config experiments/gsm8k/qwen2.5-1.5b-instruct/'+id+'/run.json';
+    'PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0 .venv/bin/python scripts/run.py --budgets 128 192 --check --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --methods '+id;
   return '<details id="method-'+id+'" data-category="'+type+'"><summary><b>'+name+'</b><span>'+title+'</span><code>'+id+'</code><small>'+filterNames[type]+'</small>'+icon("chevron")+'</summary>'+
     '<div class="policy-detail"><p>'+body+'</p><div class="command"><code>'+code+'</code>'+actionBtn("snippet","copy","复制接入代码")+'</div>'+
-    (type==="none"?'<a href="#demo" data-run="'+id+'">播放该策略的调度过程</a>':'<p>检查前请准备开发集、模型及 <code>artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/'+id+'/'+"study-1"+'/</code> 中匹配的清单和权重。<a href="#arch-predictor">了解预测器版本</a></p>')+'</div></details>';
+    (type==="none"?'<a href="#demo" data-run="'+id+'">播放该策略的调度过程</a>':'<p>检查前请准备开发集、模型及 <code>artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/'+id+'/'+"final-1"+'/</code> 中匹配的清单和权重。<a href="#arch-predictor">了解预测器版本</a></p>')+'</div></details>';
 }).join("");
 function filter(value) {
   select("[data-filter]","filter",value);

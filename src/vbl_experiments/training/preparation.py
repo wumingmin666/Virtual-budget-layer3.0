@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import Any
 
+from vbl.models import LAST_HIDDEN, hidden_spec
+
 from ..manifest import ROOT, digest, fingerprint, read, write
 from ..protocol import EDITION, partition, publication, training_identity
 from ..resources import artifact, component, protect_output, trajectory_path
@@ -229,6 +231,13 @@ def train_shared(args, cfg, params, method, paths):
         **training_identity(index, split),
         **method.preparation_spec(cfg, params),
     )
+    if "answer_cap" in meta:
+        from ..limits import check_context
+
+        longest = max(p["length"] for part in prompts.values() for p in part.values())
+        check_context(cfg, adapter, longest, cap)
+    if params.get("feature") == LAST_HIDDEN:
+        meta["feature_spec"] = hidden_spec(adapter.config).identity()
     version = component(args.version or cfg["version"])
     target = private_path(paths, "predictors", meta, version)
     if (
@@ -301,6 +310,11 @@ def train_shared(args, cfg, params, method, paths):
         meta["predictor_version"] = version
         model, report = method.fit_prepared(work, prepared, meta, params)
         meta["fit_seconds"] = perf_counter() - started
+        if "feature_spec" in meta and (
+            model.get("width") != meta["feature_spec"]["width"]
+            or model.get("feature") != meta["feature_spec"]["name"]
+        ):
+            raise ValueError("trained predictor does not match decoder feature specification")
         write(work / "selection.json", report)
         write(work / "training_config.json", params)
         write(work / "predictor.json", dict(metadata=meta, model=model))

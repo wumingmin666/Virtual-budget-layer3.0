@@ -6,15 +6,17 @@ from vbl.backends import FakeBackend
 from vbl_experiments.config import resolve
 from vbl_experiments.dataset import load_data
 from vbl_experiments.execution import run_cell
-from vbl_experiments.manifest import DEFAULT, comparison_identity, digest, identity, write
+from vbl_experiments.manifest import ROOT, comparison_identity, digest, identity, write
 from vbl_experiments.protocol import EDITION, batch_identity
 from vbl_policies import build_factory
 from vbl_tasks import NumericTask
 from vbl_workflows import ScriptedModelAdapter
 
+DEFAULT = ROOT / "experiments/gsm8k/qwen2.5-1.5b-instruct/main.json"
+
 
 def test_partial_comparison_and_digest(tmp_path):
-    cfg = resolve(DEFAULT)
+    cfg = resolve(DEFAULT, budgets=[128, 192])
     inputs = tmp_path / "data.jsonl"
     inputs.write_text('{"id":"A","question":"q","answer":"#### 1"}\n')
     cfg["dataset"].update(path=str(inputs), sha256=digest(inputs), samples=1)

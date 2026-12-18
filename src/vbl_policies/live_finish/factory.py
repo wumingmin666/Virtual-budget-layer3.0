@@ -1,6 +1,5 @@
 """LiveFinish loads a survival head only. The generation backend owns the backbone."""
 
-import os
 from pathlib import Path
 
 from .policy import LiveFinishPolicy
@@ -13,14 +12,24 @@ def prepare_options(cfg, meta, model_dir, model_sha, options, generation_protoco
         raise ValueError("live_finish: incompatible checkpoint, prompt or sampling")
     if cfg["workflow"]["reasoning_hard_cap"] > meta["hard_cap"]:
         raise ValueError("live_finish: requested cap exceeds trained coverage")
-    if cfg["model"]["backend"] != "vllm" or os.getenv("VLLM_USE_V2_MODEL_RUNNER") != "0":
-        raise ValueError("live_finish requires patched vLLM with VLLM_USE_V2_MODEL_RUNNER=0")
-    return {}
+    if not model_sha or meta.get("model_sha256") != model_sha:
+        raise ValueError("LiveFinish model fingerprint mismatch")
+    return {"model_sha256": model_sha}
 
 
 def load(
-    checkpoint: Path, quantum: int = 16, capacity: int = 32, *, cache_predictions: bool = True
+    checkpoint: Path,
+    quantum: int = 16,
+    capacity: int = 32,
+    *,
+    model_sha256: str,
+    allocation_step: int | None = None,
+    cache_predictions: bool = True,
 ) -> LiveFinishPolicy:
     return LiveFinishPolicy(
-        LiveFinishPredictor(checkpoint), quantum, capacity, cache_predictions=cache_predictions
+        LiveFinishPredictor(checkpoint, model_sha256),
+        quantum,
+        capacity,
+        allocation_step=allocation_step,
+        cache_predictions=cache_predictions,
     )

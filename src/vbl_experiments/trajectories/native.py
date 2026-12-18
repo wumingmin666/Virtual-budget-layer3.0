@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 from itertools import count
 
+from vbl.backends.vllm import termination_options
+
 
 @contextmanager
 def native_requests(model, acquisition, protocol):
@@ -11,6 +13,8 @@ def native_requests(model, acquisition, protocol):
     from vllm.sampling_params import RequestOutputKind
     from vllm.v1.engine.llm_engine import LLMEngine
 
+    sampling = dict(protocol["sampling"])
+    sampling.update(termination_options(protocol["eos_ids"], sampling["ignore_eos"]))
     limit = acquisition["max_num_seqs"]
     engine = LLMEngine.from_engine_args(
         EngineArgs(
@@ -46,7 +50,7 @@ def native_requests(model, acquisition, protocol):
                     rid,
                     {"prompt_token_ids": prompt},
                     SamplingParams(
-                        **protocol["sampling"],
+                        **sampling,
                         seed=seed,
                         max_tokens=protocol["hard_cap"],
                         detokenize=False,

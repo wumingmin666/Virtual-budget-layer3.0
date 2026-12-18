@@ -3,7 +3,7 @@
 from contextlib import ExitStack, contextmanager
 
 from vbl_evaluation import NumericScorer
-from vbl_tasks import AnswerResolution, TaskInput
+from vbl_tasks import TaskInput
 from vbl_workflows.model_io import ModelIO, OutputProtocol
 
 from ..dataset import batches_for
@@ -15,7 +15,7 @@ class OfflineAnswers:
         self.cfg = cfg
         self.meta = meta
         self.task = make_task(cfg)
-        self.io = ModelIO(adapter, (), OutputProtocol())
+        self.io = ModelIO(adapter, (), OutputProtocol.from_config(cfg.get("model", {})))
         self.scorer = NumericScorer(**cfg["evaluation"])
         self.inputs: dict[str, TaskInput] = {}
         self._gold = {}
@@ -36,11 +36,7 @@ class OfflineAnswers:
 
     def natural(self, sid, tokens):
         _, opened = self.io.render(self.task.build_prompt(self.inputs[sid]))
-        text = self.io.adapter.decode(tuple(tokens))
-        visible = self.io.visible(text, opened)
-        if visible is None:
-            return AnswerResolution(False, "thinking")
-        return self.task.contract.resolve_reasoning(visible)
+        return self.io.resolve(self.task, self.io.reasoning_text(tuple(tokens)), opened)
 
     def correct(self, sid, answer):
         result = self.scorer.score(answer, self._gold[sid]).correct
@@ -71,6 +67,7 @@ class OfflineAnswers:
                         runtime,
                         adapter,
                         self.task,
+                        output_protocol=self.io.protocol,
                         answer_budget=AnswerBudget(**spec["answer_budget"]),
                         finalization_mode=spec["finalization_mode"],
                         answer_sampling=Sampling(**spec["answer_sampling"]),

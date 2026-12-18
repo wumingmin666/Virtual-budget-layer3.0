@@ -11,7 +11,7 @@ from vbl_tasks import (
     NumericAnswerContract,
     NumericTask,
 )
-from vbl_workflows import AnswerBudget, ReasoningWorkflow, RunWriter, Sampling
+from vbl_workflows import AnswerBudget, OutputProtocol, ReasoningWorkflow, RunWriter, Sampling
 
 from .manifest import digest, read, write
 from .validation import audit
@@ -44,6 +44,7 @@ def run_cell(runtime, adapter, task, batches, refs, manifest, out, rate, seed, f
         adapter,
         task,
         reasoning_policy_factory=factory,
+        output_protocol=OutputProtocol.from_config(cfg["model"]),
         finalize_on_policy_finish=f.get("finalize_on_policy_finish", False),
         answer_budget=AnswerBudget(**f["answer_budget"]),
         finalization_mode=f["finalization_mode"],

@@ -132,7 +132,7 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path)
     parser.add_argument("--predictor", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--rates", nargs="+", type=int, default=[128, 192])
+    parser.add_argument("--rates", nargs="+", type=int, required=True)
     parser.add_argument("--quanta", nargs="+", type=int, default=[16])
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--capacity", type=int, default=32)

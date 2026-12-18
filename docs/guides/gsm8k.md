@@ -20,7 +20,7 @@ done
 ```bash
 uv run --no-project --python 3.12 --with pyarrow==26.0.1 python scripts/prepare_gsm8k.py \
   --train "$raw/train-00000-of-00001.parquet" --test "$raw/test-00000-of-00001.parquet"
-PYTHONPATH=src python3 -m vbl_experiments.partitions
+PYTHONPATH=src python3 -m vbl_experiments.partitions --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json
 ```
 
 若本地已有顺序和内容相同的原始 JSONL，每行提供 question、answer（含最终的 `####` 数字）。用 `python3 scripts/prepare_gsm8k.py --train train.jsonl --test test.jsonl` 即可，无需 PyArrow。
@@ -33,7 +33,7 @@ PYTHONPATH=src python3 -m vbl_experiments.partitions
 
 ```bash
 PYTHONPATH=src python3 scripts/run.py \
-  --config experiments/gsm8k/qwen2.5-1.5b-instruct/fixed/fake.json --limit 4
+  --config experiments/gsm8k/qwen2.5-1.5b-instruct/fake.json --limit 4
 ```
 
 该命令只验证数据、预算和评分流程。正式测试入口、预测器发布和恢复步骤见[实验指南](experiments.md)。

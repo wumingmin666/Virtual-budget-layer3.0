@@ -11,13 +11,13 @@ def preparation_spec(cfg, params):
 
 
 def prompt_features(rows, context):
-    from .encoder import PromptEncoder
+    from ...common.hidden import PromptEncoder
 
     return initial_states(rows, context, PromptEncoder, FEATURE)
 
 
 def prepare(view, context, params):
-    from .encoder import PromptEncoder
+    from ...common.hidden import PromptEncoder
     from .labels import targets
 
     return finish_data(view, context, params, PromptEncoder, FEATURE, targets)

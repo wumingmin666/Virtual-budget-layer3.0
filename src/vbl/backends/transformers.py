@@ -23,6 +23,35 @@ class _State:
     prompt_tokens_computed: int = 0
 
 
+def kv_bytes_per_token(config: Any, item_size: int) -> int:
+    """Conservative dense attention estimate. Other layouts need an explicit capacity."""
+    from vbl.errors import CapabilityError
+    from vbl.models.metadata import hidden_width, text_config
+
+    text = text_config(config)
+    layers = getattr(text, "num_hidden_layers", None)
+    heads = getattr(text, "num_attention_heads", None)
+    kv_heads = getattr(text, "num_key_value_heads", None)
+    if kv_heads is None:
+        kv_heads = heads
+    dim = getattr(text, "head_dim", None)
+    if dim is None:
+        width = hidden_width(config)
+        if width and type(heads) is int and heads > 0 and width % heads == 0:
+            dim = width // heads
+    if (
+        any(type(v) is not int or v < 1 for v in (layers, kv_heads, dim, item_size))
+        or getattr(text, "kv_lora_rank", None) is not None
+        or any(
+            t not in ("full_attention", "sliding_attention")
+            for t in (getattr(text, "layer_types", None) or ())
+        )
+    ):
+        raise CapabilityError("unknown KV layout, provide kv_capacity_tokens")
+    assert layers is not None and kv_heads is not None and dim is not None
+    return 2 * layers * kv_heads * dim * item_size
+
+
 class TransformersBackend:
     """One persistent causal-LM cache and RNG per query, with conservative KV admission."""
 
@@ -53,21 +82,15 @@ class TransformersBackend:
         config = self.model.config
         self.context_window = self.model_adapter.context_window
         self.model_limit = self.context_window.effective_limit
-        head_dim = getattr(config, "head_dim", config.hidden_size // config.num_attention_heads)
-        kv_heads = getattr(config, "num_key_value_heads", config.num_attention_heads)
-        bytes_per_token = (
-            2
-            * config.num_hidden_layers
-            * kv_heads
-            * head_dim
-            * next(self.model.parameters()).element_size()
-        )
         if kv_capacity_tokens is None:
             if device.startswith("cuda"):
+                size = kv_bytes_per_token(config, next(self.model.parameters()).element_size())
                 free, _ = torch.cuda.mem_get_info(device)
-                kv_capacity_tokens = int(free * 0.5) // bytes_per_token
+                kv_capacity_tokens = int(free * 0.5) // size
             else:
                 kv_capacity_tokens = resident_capacity * self.model_limit
+        if type(kv_capacity_tokens) is not int or kv_capacity_tokens < 1:
+            raise ValueError("expected a positive KV token capacity")
         self.kv_capacity_tokens = kv_capacity_tokens
         self._reserved_tokens = 0
         self.capabilities = BackendCapabilities(

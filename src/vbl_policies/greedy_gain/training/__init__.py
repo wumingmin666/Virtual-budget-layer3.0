@@ -22,9 +22,9 @@ def preparation_spec(cfg, params):
 
 def prepare(view, context, params):
     from ...common.answer_data import label_endpoints
+    from ...common.hidden import PromptEncoder
     from ...common.initial_data import initial_states
     from ...common.training_rows import token_rows
-    from .encoder import PromptEncoder
     from .labels import outcomes
 
     rows = list(token_rows(view))

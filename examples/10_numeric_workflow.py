@@ -12,13 +12,21 @@ from vbl import VBLRuntime
 from vbl.backends import FakeBackend
 from vbl_evaluation import Evaluator, NumericScorer
 from vbl_tasks import FinalizationSpec, MathPromptBuilder, NumericAnswerContract, NumericTask
-from vbl_workflows import AnswerBudget, ReasoningWorkflow, RunWriter, Sampling, ScriptedModelAdapter
+from vbl_workflows import (
+    AnswerBudget,
+    OutputProtocol,
+    ReasoningWorkflow,
+    RunWriter,
+    Sampling,
+    ScriptedModelAdapter,
+)
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="new run directory")
     parser.add_argument("--backend", default="fake", choices=["fake", "transformers", "vllm"])
+    parser.add_argument("--model-config", type=Path, help="model JSON for output_protocol")
     parser.add_argument("--model", default=os.getenv("VBL_MODEL"))
     parser.add_argument("--dataset", type=Path, default=CONFIGS / "datasets/gsm8k-demo.json")
     parser.add_argument("--data", type=Path, help="override data path relative to the project root")
@@ -38,6 +46,7 @@ def parse_args():
 def main():
     args = parse_args()
     data = data_config(args.dataset, args.data)
+    protocol = OutputProtocol.from_config(load(args.model_config) if args.model_config else {})
     source = dataset(data)
     tc = load(args.task)
     task = NumericTask(
@@ -84,6 +93,7 @@ def main():
             runtime,
             adapter,
             task,
+            output_protocol=protocol,
             answer_budget=AnswerBudget(**cfg["answer_budget"]),
             finalization_mode=cfg["finalization_mode"],
             reasoning_sampling=Sampling(**cfg["reasoning_sampling"]),

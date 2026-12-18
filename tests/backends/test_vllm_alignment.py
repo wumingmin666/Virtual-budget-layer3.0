@@ -45,15 +45,13 @@ def _generate(model, path):
 
 def _reference(model, path):
     import torch
-    from transformers import AutoModel
+
+    from vbl_policies.common.hidden import last_hidden, load_backbone
+    from vbl_policies.common.prefix_states import boundaries
 
     ids, states, outputs = torch.load(path, weights_only=True)
     with torch.inference_mode():
-        hf = (
-            AutoModel.from_pretrained(model, dtype=torch.bfloat16, local_files_only=True)
-            .cuda()
-            .eval()
-        )
+        hf = load_backbone(model, "cuda")
 
         def run(seq):
             return (
@@ -67,10 +65,17 @@ def _reference(model, path):
             return torch.cosine_similarity(a, b, 0) >= 0.999 and (a - b).abs().mean() <= 0.12
 
         full = {q: run(ids[q] + outputs[q]) for q in ids}
+        prompts = last_hidden(hf, list(ids.values()))
+        paths = [(ids[q], outputs[q]) for q in ids]
+        prefixes = boundaries(hf, paths, 1).split([len(t) for _, t in paths])
+        for i, q in enumerate(ids):
+            assert matches(prompts[i].float(), states[q, 0].float())
+            for n in (0, 1, 15, 16, 17):
+                assert matches(prefixes[i][n].float(), states[q, n].float()), (q, n)
         for (q, n), row in states.items():
             end = len(ids[q]) + n
             h = row.float()
-            assert h.shape == (1536,) and torch.isfinite(h).all()
+            assert h.shape == full[q][-1].shape and torch.isfinite(h).all()
             assert matches(h, run(ids[q] + outputs[q][:n])[-1]), (q, n)
             assert matches(h, full[q][end - 1]), (q, n)
             assert not matches(h, full[q][end - 2]), (q, n)

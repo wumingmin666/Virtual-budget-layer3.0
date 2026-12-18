@@ -1,5 +1,7 @@
 # LiveCorrect · 动态正确优先
 
+> 预测头输出为 2M + 1（完成、合规及条件正确率）。M = 训练覆盖上限 H / 预测间隔 W。见[两模型维度表](README.md#预测网格与输出维度)及本方法的 [Qwen](../../configs/predictors/live_correct/qwen2.5-1.5b-instruct.json) 和 [DeepSeek](../../configs/predictors/live_correct/deepseek-r1-distill-qwen-1.5b.json) 配置。下文的 256 / 16 仅用于演示公式与张量形状。
+
 **每轮估计正确完成的机会，再发放一片预算。** LiveCorrect 从同一份生成模型读取当前前缀的 Hidden State，预测自然 EOS、答案合规和数值正确的条件概率。多选背包在整批请求间规划未来跨度，默认每轮最多给 8 道题各发 16 Token。
 
 [方法目录](README.md) · [分配算法](#3-预算分配算法) · [预测器](#4-predictor-设计) · [训练](#5-predictor-训练) · [手算与复现](#6-完整计算示例) · [运行命令](#7-代码结构与使用方法)
@@ -22,12 +24,11 @@
 | 在线输入 | 当前前缀末位向量、已提交长度、预算快照、硬上限、批内注册顺序 |
 | 预测目标 | 在追加跨度内自然 EOS，且自然输出通过答案契约并被评分器判对 |
 | 预算分配 | 同步轮次、滚动多选背包、最多 K 条授权 |
-| 预测头 | 本方法独立训练，默认 1,536 → 128 → 33 |
-| 正式配置 | GSM8K、Qwen2.5-1.5B-Instruct、W=16、Q=16、K=8、单题上限 256 |
+| 预测头 | 本方法独立训练，小网格示例为 1,536 → 128 → 33 |
+| 正式配置 | GSM8K、Qwen2.5-1.5B-Instruct、W=16、Q=16、K=8、单题上限 512 |
 | 验证状态 | 需独立训练并检查发布清单 |
 
 ### 1.4 方法来源
-
 
 [LiveFinish](live_finish.md) 估计自然完成概率，与本方法共用滚动求解流程。两者读取同一份原始轨迹，各自准备特征、训练并加载预测头。[LiveGain](live_gain.md) 的价值定义还考虑立即作答和补答。本方法只在最终评估时统计补答。
 
@@ -131,6 +132,8 @@ $$
 
 ## 4. Predictor 设计
 
+输入宽度 `D` 取自[文本模型元数据](../guides/model-compatibility.md)。以下 1,536 维和参数量以 Qwen2.5-1.5B-Instruct 为例。更换模型时，首层输入随 `D` 调整，输出仍由本方法的预测目标与窗口决定。即使宽度相同，模型指纹改变也须重新训练。
+
 ### 4.1 预测目标
 
 从当前前缀向前看，令第 $k$ 个区间为 $I_k=((k-1)W,kW]$。同一份当前向量一次产生以下三个量。
@@ -145,7 +148,7 @@ $$
 
 ### 4.2 输入特征
 
-使用 `post_norm_last_valid_bf16_v1`，取最后一层最终 RMSNorm 后、词表投影前的 1,536 维 BF16 向量。位置从零开始。
+使用 `post_norm_last_valid_bf16_v1`，取最终归一化后、词表投影前的 `D` 维 BF16 向量。位置从零开始。
 
 | 已提交长度 | 读取位置 | 含义 |
 |---:|---|---|
@@ -194,9 +197,7 @@ GSM8K 使用与其他方法一致的问题划分。训练 6,000 题，验证 700
 
 ### 5.2 轨迹采集与特征
 
-[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_correct/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
-
-公共采集根种子 1301，温度 0.7、top-p 0.95，自然 EOS，单条最多 256 Token。用保存的 Token IDs 解码自然输出。只对 EOS 样本调用 [Answer Contract](../../src/vbl_tasks/contracts/numeric.py)，仅对合规答案调用[数值评分器](../../src/vbl_evaluation/scorers.py)。合规性、条件正确性及解析状态按题目和采样种子对齐，存入 LiveCorrect 自己的 `derived` 目录。整个准备过程不发起补答。
+公共采集根种子 1301，温度 0.7、top-p 0.95，自然 EOS，Qwen 每条最多 1024 Token。用保存的 Token IDs 解码自然输出。只对 EOS 样本调用 [Answer Contract](../../src/vbl_tasks/contracts/numeric.py)，仅对合规答案调用[数值评分器](../../src/vbl_evaluation/scorers.py)。合规性、条件正确性及解析状态按题目和采样种子对齐，存入 LiveCorrect 自己的 `derived` 目录。整个准备过程不发起补答。
 
 离线 Transformers 因果前向沿每条路径提取 $a=0,16,\ldots,240$ 且严格小于轨迹长度的位置。终态不作为下一轮样本。每条轨迹最多 16 个前缀。同题起点的 20 次后续结果分别参与损失。BF16 特征缓存按方法、来源版本和分区隔离，加载前校验摘要及尺寸。
 
@@ -287,88 +288,19 @@ PY
 
 ### 7.2 配置入口
 
-[策略参数](../../configs/policies/live_correct.json) · [训练配置](../../configs/predictors/live_correct/qwen2.5-1.5b-instruct.json) · [实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_correct/) · [公共设置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json) · [推理和补答](../../configs/workflows/reasoning.json)
+[策略参数](../../configs/policies/live_correct.json) · [训练配置](../../configs/predictors/live_correct/qwen2.5-1.5b-instruct.json) · [训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/train/live_correct.json) · [公共设置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json) · [推理和补答](../../configs/workflows/reasoning.json)
 
 ### 7.3 运行与接入
 
-按[后端指南](../guides/backend.md#5-在同一请求上读取隐藏状态)准备补丁版 vLLM V1、GPU、模型和数据。在项目根目录执行。
+按[公共步骤](README.md#训练与接入)准备本方法的独立权重。先预览 Qwen 对照配置，预算仅供演示。
 
 ```bash
-export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0
-export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
-export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
-py=.venv/bin/python
-x=experiments/gsm8k/qwen2.5-1.5b-instruct
-lc="$x/live_correct"
+PYTHONPATH=src python3 scripts/run.py --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --methods fixed round_robin live_correct --budgets 128 192 --preview
 ```
-
-#### 小规模复现
-
-以下命令只跑 LiveCorrect。轨迹、特征、权重和运行归档均在新建的临时目录中。
-
-```bash
-trial=$(mktemp -d /tmp/vbl-live-correct-XXXXXXXX) || exit 1
-root="$trial/artifacts"
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl \
-  --version trial --smoke 24 14 --artifact-root "$root"
-"$py" scripts/train.py --config "$lc/train.json" --source-version trial \
-  --version checked --artifact-root "$root"
-"$py" - "$lc/run.json" "$trial/run.json" <<'PY'
-import json, sys
-from pathlib import Path
-source, target = map(Path, sys.argv[1:])
-cfg = json.loads(source.read_text())
-cfg["base"] = str((source.parent / cfg["base"]).resolve())
-cfg["methods"] = [dict(policy="live_correct", predictor_version="checked")]
-target.write_text(json.dumps(cfg))
-PY
-"$py" scripts/run.py --config "$trial/run.json" --artifact-root "$root" \
-  --limit 16 --record-level trace --output "$trial/run"
-```
-
-可选回放在单独进程中以冻结模型离线提取预留题特征。沿用同一终端的变量。核对并汇报后清理本次临时目录。
-
-```bash
-key=gsm8k/qwen2.5-1.5b-instruct/live_correct
-"$py" -m tools.policies.live_correct.replay \
-  --model models/llm/Qwen2.5-1.5B-Instruct \
-  --predictor "$root/predictors/$key/checked" --source "$root/trajectories/gsm8k/qwen2.5-1.5b-instruct/trial" \
-  --rates 128 192 --capacity 8 --quantum 16 --output "$trial/replay.json"
-```
-
-#### 从头采集与训练
-
-正式版本默认为 `study-1`。初次训练需未占用的版本目录。已有权重只做运行时可跳过采集和训练。默认实验还包含 RoundRobin 和 Fixed 两项对照。
-
-```bash
-# 公共版本只采集一次，已有匹配版本时跳过下一行
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
-"$py" scripts/train.py --config "$lc/train.json"
-"$py" scripts/run.py --config "$lc/run.json" --formal --check
-"$py" scripts/run.py --config "$lc/run.json" --formal --record-level decision \
-  --output results/experiments/live-correct-full
-```
-
-#### Python 接入
-
-```python
-from pathlib import Path
-from vbl_experiments.manifest import fingerprint, model_files
-from vbl_policies import build_factory
-
-model = Path("models/llm/Qwen2.5-1.5B-Instruct")
-root = Path("artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/live_correct")
-factory = build_factory(
-    "live_correct", checkpoint=root / "study-1/predictor.json",
-    model_sha256=fingerprint(model_files(model)), quantum=16, capacity=8,
-)
-```
-
-将 `factory` 作为 `reasoning_policy_factory` 传入 `ReasoningWorkflow`。直接接入时调用方保证真实模型、模板、采样和评分协议匹配。实验入口会自动核对。`cache_predictions=False` 用于诊断复验。
 
 ### 7.4 权重兼容性
 
-`predictor.json` 使用 `model.schema="natural_correct_v1"`，另需对应 `head.safetensors`。校验所有者、特征协议、模型文件摘要、网格和权重 SHA-256。旧统计权重和其他方法权重不会加载。推理上限可在训练覆盖内缩小，平均预算 128、192 复用同一套权重。改变生成协议、模型、答案契约或评分规则后需要匹配的新权重。补答额度不参与自然正确标签。
+`predictor.json` 使用 `model.schema="natural_correct_v1"`，另需对应 `head.safetensors`。校验所有者、特征协议、模型文件摘要、网格和权重 SHA-256。旧统计权重和其他方法权重不会加载。推理上限可在训练覆盖内缩小，不同平均预算可复用同一套权重。改变生成协议、模型、答案契约或评分规则后需要匹配的新权重。补答额度不参与自然正确标签。
 
 ## 8. 实验验证与局限性
 

@@ -1,7 +1,10 @@
 {
   "model": "qwen2.5-1.5b-instruct",
   "method_id": "greedy_finish",
-  "data": {"draws_per_question": 20, "hard_cap": 256},
+  "data": {
+    "draws_per_question": 20,
+    "hard_cap": 512
+  },
   "interval": 16,
   "feature": "post_norm_last_valid_bf16_v1",
   "network": {

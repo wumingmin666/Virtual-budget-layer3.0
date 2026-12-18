@@ -1,5 +1,7 @@
 # 更换数据集、模型和推理引擎
 
+接入已有后端支持的文本模型时，先按[模型接入教程](add-model.md)添加模型描述、实验与私有训练配置。输出协议、任务解析和调度参数分别由 ModelIO、Task 和 Policy 处理。跨模型使用前按[兼容性指南](model-compatibility.md)验证状态语义、预算边界和权重隔离。
+
 需要补答与评分时，直接修改[数据配置](../../configs/datasets/custom.json)并使用[数值工作流](task-workflow.md)。下文的示例 08 和 09 仍可独立演示单阶段批量生成。
 
 ## 1. 两种 JSONL 格式
@@ -36,11 +38,18 @@ export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1
 .venv/bin/python examples/09_switch_model.py   --model models/llm/DeepSeek-R1-Distill-Qwen-1.5B --budget 16
 ```
 
-脚本打印模型路径、实际 EOS 集合、上下文限制和首条渲染后的输入。使用没有敏感内容的样例。两套本地权重的架构都是 Qwen2ForCausalLM，但第二个模型的模板会加入 `<think>`。生成请求不得复用另一模型的 Token IDs。
+脚本打印模型路径、架构、隐藏层宽度、词表大小、实际 EOS 集合、上下文限制和首条渲染后的输入。生成后打印后端特征与恢复能力。使用没有敏感内容的样例。两套本地权重的架构都是 Qwen2ForCausalLM，但第二个模型的模板会加入 `<think>`。生成请求不得复用另一模型的 Token IDs。
 
 ModelAdapter 读取本地 tokenizer、模型配置和 generation_config。`render(text)` 默认使用原生 Chat Template，`policy="explicit"` 同时传入 system_prompt，`policy="none"` 发送空 system 消息，`policy="preformatted"` 直接使用预格式化文本。无模板时选择预格式化输入。空 system 消息是否受支持取决于模型模板。
 
 自动上下文上限取模型和 Tokenizer 有效声明的较小者，忽略异常超大哨兵值。显式限制不得超过该上限。输入长度加 hard_cap 超限会报错，不自动截断。模板、EOS 和 Tokenizer 的改变会影响相同预算能表达的内容，跨模型比较时应保存这些配置。
+
+### 切换实验使用的模型
+
+1. 新建 `configs/models/<model_id>.json`，登记相对路径、精度和[模型输出规则](model-compatibility.md#模型输出与自然终止)。如使用自定义标记，检查模板尾部和渲染出的 Token IDs。
+2. 在实验目录的 `base.json` 切换 `model`。在同一数据集上先用 Fixed 验证模板、计费、自然终止和补答。再验证[在线特征对齐与恢复](backend.md#6-验证补丁版-vllm)。
+3. 使用该模型自己的 `collect.json` 生成原始轨迹。为每个学习型方法准备 `configs/predictors/<method>/<model_id>.json`，其中 `model` 和 `method_id` 必须匹配。`train/<method>.json` 的 `training` 取 `<method>/<model_id>`。项目外的试训参数可通过 `--predictor-config-root` 指定。
+4. 每个方法分别训练并在 `main.json` 指向新预测器版本。运行前用 `--check` 核对模型和来源，再进行开发集小批量验证。
 
 ## 3. 切换后端或算法
 

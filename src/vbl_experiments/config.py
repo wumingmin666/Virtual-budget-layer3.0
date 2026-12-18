@@ -1,6 +1,6 @@
 from vbl_evaluation import NumericScorer
 from vbl_policies.registry import METHODS
-from vbl_workflows import AnswerBudget, Sampling
+from vbl_workflows import AnswerBudget, OutputProtocol, Sampling
 
 from .manifest import ROOT, read
 from .resources import child, component, roots
@@ -10,7 +10,53 @@ def component_config(group, name):
     return read(ROOT / "configs" / group / (component(name) + ".json"))
 
 
-def resolve(path, paths=None, split="test"):
+def _override(cfg, section, key):
+    values = cfg.pop(section, {})
+    if not isinstance(values, dict) or values.keys() - {key}:
+        raise ValueError(f"unsupported {section} override")
+    if key in values and (type(values[key]) is not int or values[key] <= 0):
+        raise ValueError(f"invalid {section}.{key}")
+    return values.get(key)
+
+
+def _runtime(cfg, resources, backend):
+    if cfg["schema_version"] == 3:
+        if resources.keys() - {"path", "dtype", "output_protocol", "max_model_len"}:
+            raise ValueError("unsupported model field")
+        if backend.keys() - {"resident_capacity", "gpu_memory_utilization", "max_model_len"}:
+            raise ValueError("unsupported backend field")
+        for component in (resources, backend):
+            if "max_model_len" in component:
+                length = component["max_model_len"]
+                if type(length) is not int or length <= 0:
+                    raise ValueError("invalid component max_model_len")
+    override = _override(cfg, "runtime", "max_model_len")
+    limits = {
+        "runtime": override,
+        "model": resources.get("max_model_len"),
+        "backend": backend.get("max_model_len"),
+    }
+    if cfg["schema_version"] == 2:
+        limits = {"backend": limits["backend"], "model": limits["model"]}
+    source = next((k for k, v in limits.items() if v is not None), "metadata")
+    context = limits.get(source)
+    cap = _override(cfg, "workflow_overrides", "reasoning_hard_cap")
+    if cap is not None:
+        cfg["workflow"]["reasoning_hard_cap"] = cap
+    cfg["limit_sources"] = dict(
+        max_model_len=source, reasoning_hard_cap="workflow_overrides" if cap else "workflow"
+    )
+    hard = cfg["workflow"]["reasoning_hard_cap"]
+    if (
+        type(hard) is not int
+        or hard <= 0
+        or (context is not None and (type(context) is not int or context <= 0))
+    ):
+        raise ValueError("invalid reasoning_hard_cap or max_model_len")
+    return {**resources, **backend, "max_model_len": context}
+
+
+def resolve(path, paths=None, split="test", *, budgets=None, inspection=False):
     paths = paths or roots()
     raw = read(path)
     base = raw.pop("base", None)
@@ -27,8 +73,10 @@ def resolve(path, paths=None, split="test"):
     if split == "collection" and "collection" not in cfg:
         raise ValueError("use the experiment-level collect.json without a policy")
     if split == "training" and not {"trajectory_version", "training", "version"} <= cfg.keys():
-        raise ValueError("use train.json with trajectory_version from the shared collect.json")
-    if cfg.keys() - fields or cfg.get("schema_version") != 2:
+        raise ValueError("training requires trajectory_version from the shared collect.json")
+    if cfg.get("schema_version") == 3:
+        fields.update({"runtime", "workflow_overrides"})
+    if cfg.keys() - fields or cfg.get("schema_version") not in (2, 3):
         raise ValueError(f"unknown configuration fields or version: {cfg.keys() - fields}")
     if split != "collection" and cfg["record_level"] not in ("basic", "decision", "trace"):
         raise ValueError("invalid record level")
@@ -87,14 +135,15 @@ def resolve(path, paths=None, split="test"):
         if not names:
             raise ValueError("empty method matrix")
     backend = cfg.pop("backend")
-    model = {
-        **component_config("models", cfg["model"]),
-        **component_config("backends", backend),
-        "backend": backend,
-    }
+    model = _runtime(
+        cfg, component_config("models", cfg["model"]), component_config("backends", backend)
+    )
+    model["backend"] = backend
     model["path"] = str(child(paths["model_root"], model["path"]))
     if backend not in {"fake", "vllm"} or model["dtype"] != "bfloat16":
         raise ValueError("unsupported experiment backend or dtype")
+    model.setdefault("output_protocol", {"mode": "plain"})
+    OutputProtocol.from_config(model)
     cfg["model"] = model
     if (
         type(cfg["batch_size"]) is not int
@@ -102,17 +151,29 @@ def resolve(path, paths=None, split="test"):
     ):
         raise ValueError("batch exceeds resident capacity")
     flow = cfg["workflow"]
+    if split in ("training", "collection") or inspection:
+        cfg.pop("reasoning_budgets_per_query", None)
+        cfg.pop("seeds", None)
     if split == "collection":
         from .trajectories.config import validate
 
         validate(cfg)
         return cfg
+    if split == "training" or inspection:
+        Sampling(**flow["reasoning_sampling"])
+        Sampling(**flow["answer_sampling"])
+        AnswerBudget(**flow["answer_budget"])
+        NumericScorer(**cfg["evaluation"])
+        return cfg
+    if budgets is not None:
+        cfg["reasoning_budgets_per_query"] = budgets
     for key, minimum in (("seeds", 0), ("reasoning_budgets_per_query", 1)):
-        values = cfg[key]
+        values = cfg.get(key)
         if (
-            not values
-            or len(set(values)) != len(values)
+            not isinstance(values, list)
+            or not values
             or any(type(x) is not int or x < minimum for x in values)
+            or len(set(values)) != len(values)
         ):
             raise ValueError(f"invalid {key}")
     if max(cfg["reasoning_budgets_per_query"]) > flow["reasoning_hard_cap"]:
@@ -128,4 +189,9 @@ def resolve(path, paths=None, split="test"):
 def generation_protocol(cfg):
     from .manifest import fingerprint
 
-    return fingerprint({k: cfg[k] for k in ("task", "workflow", "evaluation", "model_id")})
+    return fingerprint(
+        dict(
+            output_protocol=cfg["model"].get("output_protocol"),
+            **{k: cfg[k] for k in ("task", "workflow", "evaluation", "model_id")},
+        )
+    )

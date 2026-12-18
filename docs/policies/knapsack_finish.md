@@ -1,5 +1,7 @@
 # KnapsackFinish · 背包完成
 
+> 预测头输出为 M + 1（完成区间及未完成）。M = 训练覆盖上限 H / 预测间隔 W。见[两模型维度表](README.md#预测网格与输出维度)及本方法的 [Qwen](../../configs/predictors/knapsack_finish/qwen2.5-1.5b-instruct.json) 和 [DeepSeek](../../configs/predictors/knapsack_finish/deepseek-r1-distill-qwen-1.5b.json) 配置。下文的 256 / 16 仅用于演示公式与张量形状。
+
 **每批预测一次，求解一次，每题至多授权一次。** KnapsackFinish 用自然完成概率为整批请求选择固定推理配额。即使某道题提前结束，也不会把回收的 Token 发给其他题。
 
 [方法目录](README.md) · [分配算法](#3-预算分配算法) · [预测器](#4-predictor-设计) · [训练](#5-predictor-训练) · [算例](#6-完整计算示例) · [运行](#7-代码结构与使用方法) · [验证](#8-实验验证与局限性)
@@ -112,13 +114,15 @@ $$
 
 ## 4. Predictor 设计
 
+输入宽度 `D` 取自[文本模型元数据](../guides/model-compatibility.md)。以下 1,536 维和参数量以 Qwen2.5-1.5B-Instruct 为例。更换模型时，首层输入随 `D` 调整，输出仍由本方法的预测目标与窗口决定。即使宽度相同，模型指纹改变也须重新训练。
+
 ### 4.1 预测目标
 
 预测从首个输出 Token 到首次 EOS 的长度分布。预测器输入中没有平均预算、参考答案、其他请求的状态或中途推理前缀。
 
 ### 4.2 输入特征
 
-冻结 Qwen2.5-1.5B-Instruct，按实际模板渲染输入。线上由 vLLM 从本次请求的 Prefill 读取最终归一化后、词表投影前的最后一层隐藏状态。位置为实际输入长度减 1。离线 [PromptEncoder](../../src/vbl_policies/knapsack_finish/training/encoder.py) 以相同 IDs 和有效长度取位，排除右侧 padding。每题得到 1,536 维 BF16 向量，训练及预测头计算使用 FP32。
+冻结 Qwen2.5-1.5B-Instruct，按实际模板渲染输入。线上由 vLLM 从本次请求的 Prefill 读取最终归一化后、词表投影前的最后一层隐藏状态。位置为实际输入长度减 1。离线 [PromptEncoder](../../src/vbl_policies/common/hidden.py) 以相同 IDs 和有效长度取位，排除右侧 padding。每题得到 1,536 维 BF16 向量，训练及预测头计算使用 FP32。
 
 ### 4.3 网络结构
 
@@ -153,9 +157,7 @@ $$
 
 ### 5.2 轨迹采集
 
-[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/knapsack_finish/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
-
-公共根种子为 1301，按数据集、分区、题目 ID 与采样编号确定逐条种子。温度 0.7，top-p 0.95，每次最多 256 Token，保留自然 EOS。从公共记录中读取输入 IDs、种子、长度和 EOS 标记，无需补答和评分。全量配置对应 120,000 条训练轨迹、8,000 条选模轨迹和 6,000 条回放轨迹。
+公共根种子为 1301，按数据集、分区、题目 ID 与采样编号确定逐条种子。温度 0.7，top-p 0.95，Qwen 每次最多 1024 Token，保留自然 EOS。从公共记录中读取输入 IDs、种子、长度和 EOS 标记，无需补答和评分。全量配置对应 120,000 条训练轨迹、8,000 条选模轨迹和 6,000 条回放轨迹。
 
 ### 5.3 标签构造
 
@@ -187,7 +189,7 @@ $$
 r_i(t)(1-F_i(t))^2+(1-r_i(t))F_i(t)^2 .
 $$
 
-这等于逐条轨迹二元事件的平均平方误差。再对题目和端点平均，每个种子保存分数最低的轮次，三个种子中取最低分者。NLL 仅辅助报告。`selection.json` 还记录在已生成 64、128、192 个 Token 后继续 16、32、64 个 Token 的条件 Brier 和有效观测数。这些指标仅供诊断，不触发续额或参与选模。
+这等于逐条轨迹二元事件的平均平方误差。再对题目和端点平均，每个种子保存分数最低的轮次，三个种子中取最低分者。NLL 仅辅助报告。`selection.json` 还记录条件 Brier 和有效观测数。起点取预测窗口总数的四分之一、二分之一和四分之三，向下取整且至少为一个窗口。每个起点考察再生成 1、2、4 个窗口及直到预测终点的情况，去重并过滤越界端点。这些指标仅供诊断，不触发续额或参与选模。
 
 ## 6. 完整计算示例
 
@@ -228,49 +230,21 @@ assert allocate(batch, curves, 16) == {"A": 64, "B": 64, "C": 0, "D": 0}
 ### 7.1 代码职责
 
 - [policy.py](../../src/vbl_policies/knapsack_finish/policy.py) 负责预检、批预测、候选长度和一次性配额。
+- [factory.py](../../src/vbl_policies/knapsack_finish/factory.py) 负责协议校验与工厂装配。
 - [predictor/](../../src/vbl_policies/knapsack_finish/predictor/) 负责预测头、权重校验与推断。
 - [training/](../../src/vbl_policies/knapsack_finish/training/) 负责轨迹选取、标签、特征缓存、训练、早停和选模。
 - [protocol.py](../../src/vbl_policies/knapsack_finish/protocol.py) 定义任务、推理采样、模型精度与后端的协议指纹。
 
 ### 7.2 配置入口
 
-[策略配置](../../configs/policies/knapsack_finish.json)只需方法 ID。[预测器配置](../../configs/predictors/knapsack_finish/qwen2.5-1.5b-instruct.json)定义选取范围和训练参数。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/knapsack_finish/)中的训练和运行配置分别指定原始库和发布权重。环境与资源布局见[实验指南](../guides/experiments.md)。
+[策略配置](../../configs/policies/knapsack_finish.json)只需方法 ID。[预测器配置](../../configs/predictors/knapsack_finish/qwen2.5-1.5b-instruct.json)定义选取范围和训练参数。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/train/knapsack_finish.json)指定原始库和发布版本，主矩阵选择权重。环境与资源布局见[实验指南](../guides/experiments.md)。
 
 ### 7.3 运行与接入
 
-线上要求[补丁版 vLLM V1 的单模型观测能力](../guides/backend.md#5-在同一请求上读取隐藏状态)。实验入口自动核对基础模型指纹。Python 接入将原来的 `encoder=...` 改为 `model_sha256=...`，传入实际生成模型的文件摘要。推断时只加载本方法的预测头，`training/encoder.py` 仅供离线提取与对照。首轮观测缺失、行顺序或位置异常、宽度或精度不匹配时直接报错。
-
-从项目根运行。以下命令用于首次创建正式 study-1。已有匹配权重时跳过采集和训练。采集和真实生成需要 GPU。
+按[公共步骤](README.md#训练与接入)准备本方法的独立权重。先预览 Qwen 对照配置，预算仅供演示。
 
 ```bash
-export HF_HUB_OFFLINE=1 VLLM_ENABLE_V1_MULTIPROCESSING=0
-export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
-export PYTHONPATH=.deps/vllm:src
-py=.venv/bin/python
-x=experiments/gsm8k/qwen2.5-1.5b-instruct
-kf="$x/knapsack_finish"
-# 公共版本只采集一次，已有匹配版本时跳过下一行
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
-"$py" scripts/train.py --config "$kf/train.json" --version study-1
-"$py" scripts/run.py --config "$kf/run.json" --formal --check
-trial=$(mktemp -d /tmp/vbl-trial.XXXXXXXX) || exit 1
-"$py" scripts/run.py --config "$kf/run.json" --limit 39 --record-level decision \
-  --output "$trial/knapsack-finish-39"
-```
-
-[小样本试训](../guides/experiments.md#4-共享采集独立训练与选模)时，采集追加 `--smoke 32 16`，采集用 `--version raw-trial`，训练用 `--source-version raw-trial --version trial1`。在项目外的临时目录复制一份 `run.json`，将 `base` 改成实际公共配置的绝对路径，各步骤指定临时 `--artifact-root`，将 KnapsackFinish 的 `predictor_version` 改为试训版本，预检和运行时均加 `--limit 39`。小样本权重禁止用于全量实验。正式 study-1 将 `--limit 39` 换成 `--formal` 并使用新的输出目录即可执行 3 种方法 × 2 档预算 × 3 个种子的全量对照。
-
-应用中可直接创建工厂，再传给 `ReasoningWorkflow` 的 `reasoning_policy_factory` 参数。直接调用时由调用方保证模板与采样协议一致。
-
-```python
-from pathlib import Path
-from vbl_experiments.manifest import fingerprint, model_files
-from vbl_policies import build_factory
-
-model = Path("models/llm/Qwen2.5-1.5B-Instruct")
-root = Path("artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/knapsack_finish")
-factory = build_factory("knapsack_finish", checkpoint=root / "study-1/predictor.json",
-                        model_sha256=fingerprint(model_files(model)))
+PYTHONPATH=src python3 scripts/run.py --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --methods fixed round_robin knapsack_finish --budgets 128 192 --preview
 ```
 
 ### 7.4 权重兼容性

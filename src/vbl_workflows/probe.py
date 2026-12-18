@@ -24,14 +24,8 @@ def restore_prefixes(flow: ReasoningWorkflow, inputs, prefixes, cap: int) -> Rea
         if tuple(prompt) != rendered or len(tokens) > cap or (not tokens and eos):
             raise ValueError("wrong saved prompt or prefix boundary")
         ids = tuple(tokens)
-        text = io.adapter.decode(ids)
-        visible = io.visible(text, opened)
-        if visible is None:
-            from vbl_tasks import AnswerResolution
-
-            answers[sid] = AnswerResolution(False, "thinking")
-        else:
-            answers[sid] = flow.task.contract.resolve_reasoning(visible)
+        text = io.reasoning_text(ids)
+        answers[sid] = io.resolve(flow.task, text, opened, eos=eos)
         rows[sid] = StageResult(
             query_id=f"{batch}:{sid}",
             input_ids=rendered,

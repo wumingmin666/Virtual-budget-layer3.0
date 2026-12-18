@@ -1,5 +1,7 @@
 # GreedyGain · 贪心增益
 
+> 预测头输出为 M + 1（含立即停止的绝对端点）。M = 训练覆盖上限 H / 预测间隔 W。见[两模型维度表](README.md#预测网格与输出维度)及本方法的 [Qwen](../../configs/predictors/greedy_gain/qwen2.5-1.5b-instruct.json) 和 [DeepSeek](../../configs/predictors/greedy_gain/deepseek-r1-distill-qwen-1.5b.json) 配置。下文的 256 / 16 仅用于演示公式与张量形状。
+
 **每批预测一次，每题一次确定配额。** GreedyGain 估计追加推理预算能让一道题的最终答对概率提高多少，再按每个追加 Token 的平均净收益分配预算。
 
 [方法目录](README.md) · [分配算法](#3-预算分配算法) · [预测器](#4-predictor-设计) · [训练](#5-predictor-训练) · [手算与复现](#6-完整计算示例) · [运行命令](#7-代码结构与使用方法) · [实验结论](#8-实验验证与局限性)
@@ -27,7 +29,6 @@
 
 ### 1.4 方法来源
 
-
 ## 2. 问题定义与优化目标
 
 ### 2.1 符号定义
@@ -37,7 +38,7 @@
 | $N,B$ | 批次题数、推理总额 | 每批最多 32 题，平均 128 或 192 Token |
 | $W,H$ | 预测间隔、训练覆盖上限 | 16、256 |
 | $C_i,b_i$ | 单题硬上限、已规划额度 | $W\le C_i\le H$ |
-| $h_i$ | 初始输入的最后有效位置向量 | 1,536 维 |
+| $h_i$ | 初始输入的最后有效位置向量 | `D` 维 |
 | $Y_{ir}(b)$ | 第 $r$ 条轨迹在预算 $b$ 下最终是否答对 | 0 或 1 |
 | $S_i(b),\hat S_i(b)$ | 给定输入的真实成功概率、预测成功概率 | $[0,1]$ |
 
@@ -112,13 +113,15 @@ $$
 
 ## 4. Predictor 设计
 
+输入宽度 `D` 取自[文本模型元数据](../guides/model-compatibility.md)。以下 1,536 维和参数量以 Qwen2.5-1.5B-Instruct 为例。更换模型时，首层输入随 `D` 调整，输出仍由本方法的预测目标与窗口决定。即使宽度相同，模型指纹改变也须重新训练。
+
 ### 4.1 预测目标
 
 同时估计 $0,16,\ldots,256$ 这 17 个预算端点的答对概率。任意跨度都由两个端点相减，因此 $\Delta(a,b)+\Delta(b,c)=\Delta(a,c)$。无需另一个收益头。
 
 ### 4.2 输入特征
 
-按实际聊天模板渲染 Prompt 和 Query，直接使用 Workflow 提交的 Token IDs。线上由 vLLM 在初始 Prefill 后获取 Qwen2.5-1.5B-Instruct 的末位状态。离线 [PromptEncoder](../../src/vbl_policies/greedy_gain/training/encoder.py) 使用注意力掩码定位相同的最后一个有效输入位置，提取最后一层最终归一化后、词表投影前的向量。每题提取一次，离线按模型指纹、协议、特征版本与输入 IDs 缓存 BF16 向量。
+按实际聊天模板渲染 Prompt 和 Query，直接使用 Workflow 提交的 Token IDs。线上由 vLLM 在初始 Prefill 后获取 Qwen2.5-1.5B-Instruct 的末位状态。离线 [PromptEncoder](../../src/vbl_policies/common/hidden.py) 使用注意力掩码定位相同的最后一个有效输入位置，提取最后一层最终归一化后、词表投影前的向量。每题提取一次，离线按模型指纹、协议、特征版本与输入 IDs 缓存 BF16 向量。
 
 ### 4.3 网络结构
 
@@ -154,11 +157,9 @@ $$
 
 ### 5.2 读取轨迹与准备端点评分
 
-[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_gain/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
-
 `derived` 中的[端点补答和评分](../../src/vbl_policies/common/answer_data.py)按方法隔离。仅改变评分规则时可复用补答。两个 Gain 方法使用相同的基础轨迹和补答配置，仍会分别运行补答，结果可能有差异。`probe_cost` 记录构建当前端点所需的实际成本。
 
-每条推理轨迹只生成一次，温度 0.7、top-p 0.95、上限 256，允许自然 EOS。公共采集根种子 1301，按题目和采样编号等信息确定逐条种子。每个预算点截取原始 Token IDs 前缀，按正式 Answer Contract 解析。
+每条推理轨迹只生成一次，温度 0.7、top-p 0.95、Qwen 原始上限 1024，允许自然 EOS。公共采集根种子 1301，按题目和采样编号等信息确定逐条种子。每个预算点截取原始 Token IDs 前缀，按正式 Answer Contract 解析。
 
 1. 已有合法答案直接评分，即使错误也不重试。
 2. 否则批量执行一次约束补答，温度 0，上限 16。补答仍无效计错。引擎错误或无效参考答案中止准备。
@@ -185,7 +186,7 @@ L_\Delta=\tfrac12\operatorname{mean}_{c-b=W}e^2+
 \qquad L=L_{\rm BCE}+\lambda L_\Delta.
 $$
 
-收益项只取 $16\le b<c\le256$。15 对相邻端点与 105 对跨窗端点各占一半。零预算只参加 BCE。差值监督改变误差权重，不增加独立样本数。
+收益项覆盖所有正预算端点对，相邻与跨窗两组各占一半权重。在小网格算例中只取 $16\le b<c\le256$。15 对相邻端点与 105 对跨窗端点各占一半。零预算只参加 BCE。差值监督改变误差权重，不增加独立样本数。
 
 ### 5.5 训练超参数
 
@@ -254,6 +255,7 @@ assert allocate(curves, 48, 16) == {"A": 16, "B": 32}
 | 文件 | 职责 |
 |---|---|
 | [policy.py](../../src/vbl_policies/greedy_gain/policy.py) | 可行端点、单位净收益、完整配额 |
+| [factory.py](../../src/vbl_policies/greedy_gain/factory.py) | 协议校验与工厂装配 |
 | [predictor/](../../src/vbl_policies/greedy_gain/predictor/) | 预测头、权重校验、批量推断 |
 | [protocol.py](../../src/vbl_policies/greedy_gain/protocol.py) | 任务、生成、补答、评分协议指纹 |
 | [私有准备](../../src/vbl_policies/greedy_gain/training/__init__.py) | 读取原始轨迹、批量端点补答、去重与逻辑成本 |
@@ -265,78 +267,19 @@ assert allocate(curves, 48, 16) == {"A": 16, "B": 32}
 
 ### 7.2 配置入口
 
-[预测器参数](../../configs/predictors/greedy_gain/qwen2.5-1.5b-instruct.json)定义轨迹选取范围、网络和优化参数。[策略参数](../../configs/policies/greedy_gain.json)的 `window` 必须与 `interval` 一致。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_gain/)下的三个配置共用 [GSM8K 设置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json)。运行配置包含 GreedyGain、RoundRobin 和 Fixed。
+[预测器参数](../../configs/predictors/greedy_gain/qwen2.5-1.5b-instruct.json)定义轨迹选取范围、网络和优化参数。[策略参数](../../configs/policies/greedy_gain.json)的 `allocation_step` 缺省取 `interval`，也可指定覆盖范围内的正整数倍。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/train/greedy_gain.json)与主矩阵共用 [GSM8K 设置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json)。运行配置包含 GreedyGain、RoundRobin 和 Fixed。
 
 ### 7.3 运行与接入
 
-线上要求[补丁版 vLLM V1 的单模型观测能力](../guides/backend.md#5-在同一请求上读取隐藏状态)。实验入口自动核对基础模型指纹。Python 接入将原来的 `encoder=...` 改为 `model_sha256=...`，传入实际生成模型的文件摘要。推断时只加载本方法的预测头，`training/encoder.py` 仅供离线提取与对照。首轮观测缺失、行顺序或位置异常、宽度或精度不匹配时直接报错。
-
-#### 小规模复现
-
-按[实验指南](../guides/experiments.md)准备模型、数据和补丁版 vLLM。从项目根目录在同一终端执行。GreedyGain 需要真实前缀和完整补答，使用 `--engine vbl`。
+按[公共步骤](README.md#训练与接入)准备本方法的独立权重。先预览 Qwen 对照配置，预算仅供演示。
 
 ```bash
-export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0
-export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
-export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
-py=.venv/bin/python
-x=experiments/gsm8k/qwen2.5-1.5b-instruct
-gg="$x/greedy_gain"
-trial=$(mktemp -d /tmp/vbl-gain-XXXXXXXX)
-root="$trial/artifacts"
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl \
-  --artifact-root "$root" --smoke 8 4
-"$py" scripts/train.py --config "$gg/train.json" --artifact-root "$root"
-"$py" scripts/run.py --config "$gg/run.json" --artifact-root "$root" \
-  --limit 4 --output "$trial/test"
-```
-
-临时根内沿用配置的版本名 `study-1`，与正式目录隔离。`--limit` 只用首个实验种子。试训权重不能用于全量运行。完成回放、核对与汇报后清理本次 `$trial`。
-
-#### 可选回放
-
-```bash
-suffix=gsm8k/qwen2.5-1.5b-instruct/greedy_gain/study-1
-"$py" -m tools.policies.greedy_gain.replay \
-  --predictor "$root/predictors/$suffix" \
-  --source "$root/trajectories/gsm8k/qwen2.5-1.5b-instruct/raw-v1" \
-  --output "$trial/replay.json" --rates 128 192
-```
-
-首次回放单独准备留出题的补答、评分和特征。回放只读取预留题，按原题顺序重新分批。每轮取每题对应的一条轨迹，比较两种损失与两种分配规则、Fixed、训练集平均曲线和批内打乱主模型配额。JSON 中的题数和 Token 总量按轮取平均，`jumps` 和 `cross_jumps` 统计生成前的规划动作。打乱方案每轮改变排列，保留每批总额及配额集合。回放只支持网格上的平均预算。
-
-#### 正式采集、训练与运行
-
-```bash
-# 公共版本只采集一次，已有匹配版本时跳过下一行
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
-"$py" scripts/train.py --config "$gg/train.json" --version study-1
-"$py" scripts/run.py --config "$gg/run.json" --formal --check
-"$py" scripts/run.py --config "$gg/run.json" --formal --output results/experiments/greedy-gain-full
-```
-
-正式运行前确认资源根指向正式目录。默认产物按 `artifacts/{trajectories,features,predictors}/gsm8k/qwen2.5-1.5b-instruct/greedy_gain/study-1/` 分开存放。已有完整版本不会覆盖。若采用新版本名，同步调整 `run.json` 的 `predictor_version`。实验入口要求完整的预测器发布目录。
-
-#### Python 接入
-
-使用实验工厂可自动核对协议。自行接入时，先用实际文件计算模型指纹，再将工厂传给 `ReasoningWorkflow` 的 `reasoning_policy_factory`。调用方负责保持任务、补答与评分配置一致。
-
-```python
-from pathlib import Path
-from vbl_experiments.manifest import fingerprint, model_files
-from vbl_policies import build_factory
-
-model_dir = Path("models/llm/Qwen2.5-1.5B-Instruct")
-folder = Path("artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/greedy_gain/study-1")
-factory = build_factory(
-    "greedy_gain", checkpoint=folder / "predictor.json", window=16,
-    model_sha256=fingerprint(model_files(model_dir)),
-)
+PYTHONPATH=src python3 scripts/run.py --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --methods fixed round_robin greedy_gain --budgets 128 192 --preview
 ```
 
 ### 7.4 权重兼容性
 
-加载时检查归属、结构版本、特征、基础模型和权重校验和。旧人工特征权重无法加载。实验入口还核对任务、采样、补答、评分、后端与精度。更换模型、聊天模板或答案规范后应重新采样和训练。平均预算可以变化，单题上限可在 16～256 内缩小，超出范围需重新训练。
+加载时检查归属、结构版本、特征、基础模型和权重校验和。旧人工特征权重无法加载。实验入口还核对任务、采样、补答、评分、后端与精度。更换模型、聊天模板或答案规范后应重新采样和训练。平均预算可以变化，单题上限可在首窗至训练上限之间调整，超出范围需重新训练。
 
 ## 8. 实验验证与局限性
 

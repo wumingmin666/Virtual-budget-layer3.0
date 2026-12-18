@@ -1,0 +1,17 @@
+{
+  "base": "base.json",
+  "setting_id": "fake-deepseek-r1-distill-qwen-1.5b",
+  "backend": "fake",
+  "methods": [
+    {
+      "policy": "fixed"
+    },
+    {
+      "policy": "round_robin"
+    }
+  ],
+  "reasoning_budgets_per_query": [
+    128,
+    192
+  ]
+}

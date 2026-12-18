@@ -1,4 +1,7 @@
 {
   "path": "llm/Qwen2.5-1.5B-Instruct",
-  "dtype": "bfloat16"
+  "dtype": "bfloat16",
+  "output_protocol": {
+    "mode": "plain"
+  }
 }

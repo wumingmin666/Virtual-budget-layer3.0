@@ -152,8 +152,8 @@ const methods = [
   ["KnapsackFinish","背包完成","knapsack_finish","initial","开局预测自然完成长度分布，求解一次多选背包并发放完整配额。零配额题在观测后结束，推理输出为 0，提前结束的余额不再分配。"],
   ["GreedyGain","贪心增益","greedy_gain","initial","先给每题一个窗口，再比较所有可达端点的单位 Token 正净收益，允许跨多个窗口追加。生成前一次确定配额。"],
   ["LiveFinish","动态完成优先","live_finish","live","从补丁版 vLLM V1 读取已提交前缀的隐藏状态，用独立生存预测头估计各窗口完成概率。每轮重新解背包，只发放当前时间片。自然结束并不能保证答案正确。"],
-  ["LiveCorrect","动态正确优先","live_correct","live","从补丁版 vLLM V1 读取当前隐藏状态。33 维预测头分别估计自然 EOS、答案合规和条件正确率，滚动背包每轮最多给 8 题各 16 Token。补答单独评分。"],
-  ["LiveGain","动态增益","live_gain","live","读取当前末位隐藏状态，预测 17 个端点的最终正确率。滚动背包比较相对立即作答的净收益，允许先降后升，默认每轮最多给 8 题各 16 Token。"]
+  ["LiveCorrect","动态正确优先","live_correct","live","从补丁版 vLLM V1 读取当前隐藏状态。Qwen 示例中 65 维预测头分别估计自然 EOS、答案合规和条件正确率，滚动背包每轮最多给 8 题各 16 Token。补答单独评分。"],
+  ["LiveGain","动态增益","live_gain","live","读取当前末位隐藏状态，在 Qwen 示例中预测 33 个端点的最终正确率。滚动背包比较相对立即作答的净收益，允许先降后升，默认每轮最多给 8 题各 16 Token。"]
 ];
 
 const references = [
@@ -206,7 +206,7 @@ const references = [
     ["ModelAdapter(model, max_model_len=None)", "从本地目录读取分词器和配置。已有后端时，直接复用 backend.model_adapter。"],
     ["adapter.render(user_content, *, policy, system_prompt)", "按消息策略渲染，默认使用 native_default。对渲染文本编码时设置 add_special_tokens=False，避免重复添加特殊标记。"],
     ["adapter.prepare(request, hard_cap, supported)", "检查词表、上下文长度与结构化输出能力。传入 Token ID 时要使用当前模型的分词器。"],
-    ["adapter.decode(token_ids)", "跳过特殊标记并还原为文本。工作流再按 OutputProtocol 选取可作答的部分。"]
+    ["adapter.decode(token_ids)", "默认跳过特殊标记。Workflow 按模型配置选择可见的回答区域，在 tagged 模式下保留并识别指定的思考标记。"]
   ]],
   ["Evaluator", "保存预测与离线评分", "src/vbl_workflows/artifacts.py · src/vbl_evaluation/evaluator.py", [
     ["RunWriter(directory, metadata=meta)", "由 vbl_workflows 提供，使用新的目录。在上下文内逐批调用 writer.append(result)，正常退出后再重评。"],

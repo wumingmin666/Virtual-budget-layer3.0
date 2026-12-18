@@ -63,7 +63,7 @@ class NumericAnswerContract:
     name: str = "numeric_boxed@1"
 
     def __post_init__(self) -> None:
-        if self.name not in ("numeric_boxed@1", "numeric_hash@1"):
+        if self.name not in ("numeric_boxed@1", "numeric_hash@1", "numeric_final@1"):
             raise ValueError("unsupported numeric contract")
 
     @property
@@ -81,9 +81,13 @@ class NumericAnswerContract:
         if value is None:
             return AnswerResolution(False, "invalid_number", raw, method)
         rendered = rf"\boxed{{{value}}}" if self.boxed else f"#### {value}"
+        if self.name == "numeric_final@1":
+            rendered = f"Final Answer: {value}"
         return AnswerResolution(True, "valid", raw, method, str(value), rendered)
 
     def resolve_reasoning(self, text: str) -> AnswerResolution:
+        if self.name == "numeric_final@1":
+            return self.resolve_boundary(text, eos=True)
         if self.boxed:
             return self._resolve(text, _last_boxed(text), "last_complete_boxed")
         markers = re.findall(r"####[ \t]*([^\n\r]*)", text)
@@ -94,3 +98,49 @@ class NumericAnswerContract:
         if not re.fullmatch(NUMERIC_FINAL_REGEX, stripped):
             return AnswerResolution(False, "invalid_format" if stripped else "empty", text)
         return self._resolve(text, stripped, "full_numeric")
+
+    def resolve_boundary(self, text: str, *, eos: bool) -> AnswerResolution:
+        if self.name != "numeric_final@1":
+            return self.resolve_reasoning(text)
+        # Only remove paired emphasis. Never join digits separated by operators.
+        clean = re.sub(r"(\*\*|__|~~|\x60)([^\n]+?)\1", r" \2 ", text)
+        clean = re.sub(r"\\[()\[\]]", " ", clean).replace(r"\$", "$")
+        candidates = []
+        for match in _MARKER.finditer(clean):
+            if match["box"]:
+                expr = match["box_value"]
+                method = "boxed"
+                end = match.end()
+            else:
+                tail = clean[match.end() :].lstrip()
+                if tail.startswith(r"\boxed"):
+                    continue
+                expr = tail.partition("\n")[0].strip()
+                end = len(clean) - len(tail) + len(tail.partition("\n")[0])
+                method = "hash" if match["hash"] else "final_answer"
+            expr = _UNIT.sub("", expr.strip().removesuffix(".")).strip()
+            if expr.startswith("$") and expr.endswith("$"):
+                expr = expr[1:-1]
+            candidates.append((expr, method, end))
+        if not candidates:
+            return self._resolve(text, None, "none")
+        expr, method, end = candidates[-1]
+        rest = clean[end:].strip()
+        if rest not in ("", ".", "$", "$."):
+            return AnswerResolution(False, "ambiguous", text, method)
+        if not eos and method != "boxed" and not text.rstrip(" \t").endswith("\n"):
+            return AnswerResolution(False, "incomplete", text, method)
+        values = {numeric_value(x) for x, _, _ in candidates}
+        if len(values) > 1 or re.search(r"(?i)\bor\b", expr):
+            return AnswerResolution(False, "ambiguous", text, method)
+        return self._resolve(text, expr, method)
+
+
+_MARKER = re.compile(
+    r"(?im)^[ \t]*(?:(?:the[ \t]+)?(?:final[ \t]+)?answer[ \t]*(?:[:：]|is\b[ \t]*:?)"
+    r"|(?P<hash>####))"
+    r"|(?P<box>\\boxed\s*\{(?P<box_value>(?:[^{}]|\{[^{}]*\})*)\})"
+)
+_UNIT = re.compile(
+    r"(?i)\s+(?:dollars?|cents?|apples?|gallons?|seconds?|minutes?|hours?|days?|years?|miles?|pounds?|people|animals|marbles|books|tickets|cookies|feet|meters?|students?|shirts?|balls?|boxes|pieces|units?)$"
+)

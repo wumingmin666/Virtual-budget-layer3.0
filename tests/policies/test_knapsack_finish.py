@@ -142,7 +142,9 @@ def test_private_fit_brier_reload_and_replay_isolation(tmp_path, fit_initial):
     assert model["owner"] == "knapsack_finish"
     assert len(report["candidates"]) == 3
     assert meta["validation"]["brier"] == min(m["brier"] for m in report["candidates"])
-    assert len(report["conditional"]) == 9
+    assert {(v["age"], v["extra"]) for v in report["conditional"]} == {
+        (a, e) for a in (64, 128, 192) for e in (16, 32, 64, 256 - a)
+    }
     assert all(m["evaluated"] == 1 for m in report["conditional"])
     rows[-1]["draws"][1]["eos"] = True
     assert fit_initial(records, meta, Encoder(), 2)[0] == model

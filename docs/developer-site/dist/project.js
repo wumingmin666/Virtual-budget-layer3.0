@@ -16,15 +16,15 @@ function setupProjectGuide(){
       ["查看输入与标签分流","arch-schema-map"]],
     model:[
       ["准备权重","models/llm/Qwen2.5-1.5B-Instruct/","保留模型配置、词表、分词器、权重及所有分片与索引。"],
-      ["登记模型","configs/models/qwen2.5-1.5b-instruct.json","path 从模型根目录算起。实验方案的 model 填写配置名，省略 .json。"],
-      ["核对模板","src/vbl/models/adapter.py","检查对话模板、EOS 与可用上下文。确认提示词和补答都能放下。"],
+      ["登记模型","configs/models/qwen2.5-1.5b-instruct.json","path 从模型根目录算起，model 填配置名并省略 .json。output_protocol 选择普通文本 plain 或带起止标记的 tagged。"],
+      ["核对模板","src/vbl/models/adapter.py","核对文本模型宽度、对话模板、EOS 与可用上下文。确认提示词和补答都能放下。"],
       ["指定后端","configs/backends/vllm.json","统一实验使用补丁版 vLLM。先用 Fixed 验证新模型，再为学习型方法准备匹配的预测权重。"],
       ["对比两套模型","arch-model-map"]],
     policy:[
       ["编写决策","src/vbl_policies/greedy_finish/policy.py","decide 读取上下文，返回额度操作。分数计算在 priority.py，并列裁决在 policy.py。"],
-      ["按批准备","src/vbl_policies/greedy_finish/factory.py","prepare 检查 PolicyBatch 并构造 PreparedPolicy。注册后首次观测得到 Prompt 末位向量，预测一次长度分布，后续续额复用。"],
+      ["按批准备","src/vbl_policies/greedy_finish/factory.py","工厂通过 feature_requirement 声明观测需求。Workflow 在请求注册后检查后端能力。GreedyFinish 只读取初始末位向量，后续复用完成分布。"],
       ["注册方法","src/vbl_policies/registry.py","登记方法 ID 和构建方式。在 configs/policies/ 放策略参数，需要训练时再配置对应预测器。"],
-      ["加入对照","experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/run.json","methods 列出待比较的方法。保留相同输入、采样与预算，检查触发时机和成本。"],
+      ["加入对照","experiments/gsm8k/qwen2.5-1.5b-instruct/main.json","methods 列出待比较的方法。保留相同输入、采样与预算，检查触发时机和成本。"],
       ["先写一个最小策略","arch-first-policy"]],
     train:[
       ["采集轨迹","artifacts/trajectories/","scripts/collect.py 从实验级 collect.json 生成共享原始库，只含训练和验证题的输入与原始输出。"],
@@ -67,11 +67,11 @@ function setupProjectGuide(){
     select("[data-stage]","stage",stage);
     $('[data-scope="formal"]').disabled=fake;
     $("#plan-require").textContent=stage==="preview"?"只解析配置并查看发布状态。无需数据、模型或 GPU。":
-      (formal?"读取完整测试集":"读取开发分区")+(fake?"，Fake 后端无需 GPU。":"，需要 Qwen 权重和补丁版 vLLM 环境。"+(plan.learned?"核对 "+plan.learned+" 份 study-1 发布目录。":"")+(stage==="run"?"运行需要 GPU。":""));
+      (formal?"读取完整测试集":"读取开发分区")+(fake?"，Fake 后端无需 GPU。":"，需要 Qwen 权重和补丁版 vLLM 环境。"+(plan.learned?"核对 "+plan.learned+" 份 final-1 发布目录。":"")+(stage==="run"?"运行需要 GPU。":""));
     $("#plan-cells").innerHTML='<div><b>'+plan.names.length+' 种方法 × '+plan.budgets.length+' 档预算 × '+seeds.length+' 个种子</b><strong>'+count+' 个单元 · '+(count*(formal?1319:small?39:64)).toLocaleString('en-US')+' 条记录</strong></div>'+
       plan.names.map(name=>'<div><span>'+name+'</span>'+plan.budgets.map(budget=>'<div class="plan-rate"><b>'+budget+'</b>'+seeds.map(seed=>'<i title="seed '+seed+'">'+seed+'</i>').join("")+'</div>').join("")+'</div>').join("");
     const preview=stage==="preview";
-    const run=(preview?"python3":".venv/bin/python")+' scripts/run.py --config "$cfg"'+(formal?" --formal":small?" --limit 39":"");
+    const run=(preview?"python3":".venv/bin/python")+' scripts/run.py --config "$cfg" --budgets '+plan.budgets.join(" ")+(plan.selected.length?" --methods "+plan.selected.join(" "):"")+(formal?" --formal":small?" --limit 39":"");
     const cmd=["export PYTHONPATH="+(fake||preview?"src":".deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0 VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0")];
     if(!preview)cmd.push("export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1");
     cmd.push("cfg=experiments/gsm8k/qwen2.5-1.5b-instruct/"+plan.config);
@@ -87,6 +87,20 @@ function setupProjectGuide(){
   $$("[data-scope]").forEach(b=>b.onclick=()=>{scope=b.dataset.scope;showPlan()});
   $$("[data-stage]").forEach(b=>b.onclick=()=>{stage=b.dataset.stage;showPlan()});
   showPlan();
+  const profiles={
+    qwen:{id:"qwen2.5-1.5b-instruct",raw:1024,training:512,cap:512,context:2048,interval:16,protocol:"plain"},
+    deepseek:{id:"deepseek-r1-distill-qwen-1.5b",raw:3072,training:2048,cap:1536,context:4096,interval:32,protocol:"tagged"}
+  };
+  function showProfile(key){
+    const m=profiles[key];
+    select("[data-model-profile]","modelProfile",key);
+    $("#model-profile").innerHTML='<div class="obs-flow"><b>原始采集<br>'+m.raw+'</b><b>训练覆盖<br>'+m.training+'</b><b>在线单题<br>'+m.cap+'</b></div>'+
+      '<p>上下文 '+m.context+' Token · 预测间隔 '+m.interval+' Token · 输出协议 '+m.protocol+'</p>'+
+      '<p>配置入口 <code>experiments/gsm8k/'+m.id+'/base.json</code></p>';
+    $("#model-preview").textContent='PYTHONPATH=src python3 scripts/run.py --config experiments/gsm8k/'+m.id+'/main.json --methods fixed --budgets 96 --preview';
+  }
+  $$("[data-model-profile]").forEach(b=>b.onclick=()=>showProfile(b.dataset.modelProfile));
+  showProfile("qwen");
   setupSampling();
 }
 

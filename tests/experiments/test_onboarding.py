@@ -1,0 +1,122 @@
+import pytest
+
+from vbl_experiments.config import _runtime, resolve
+from vbl_experiments.manifest import ROOT, read, write
+
+X = ROOT / "experiments/gsm8k/qwen2.5-1.5b-instruct"
+
+
+def test_limits():
+    cfg = dict(schema_version=3, workflow=dict(reasoning_hard_cap=256))
+    model = dict(max_model_len=4096)
+    backend = dict(max_model_len=2048)
+    assert _runtime(cfg, {}, backend)["max_model_len"] == 2048
+    assert _runtime(cfg, model, backend)["max_model_len"] == 4096
+    assert (
+        _runtime(dict(cfg, runtime={"max_model_len": 8192}), model, backend)["max_model_len"]
+        == 8192
+    )
+    with pytest.raises(ValueError, match="model field"):
+        _runtime(cfg, dict(model, resident_capacity=1), backend)
+    with pytest.raises(ValueError, match="backend field"):
+        _runtime(cfg, model, dict(backend, path="wrong"))
+    with pytest.raises(ValueError, match="max_model_len"):
+        _runtime(cfg, model, dict(max_model_len=False))
+    for bad in [{"dtype": "float32"}, {"max_model_len": True}, {"max_model_len": 0}]:
+        with pytest.raises(ValueError):
+            _runtime(dict(cfg, runtime=bad), model, backend)
+
+
+def test_phase_fields(tmp_path):
+    base = read(X / "base.json")
+    for key in ("seeds", "reasoning_budgets_per_query"):
+        base.pop(key, None)
+    for file, split in [
+        ("collect.json", "collection"),
+        ("train/greedy_finish.json", "training"),
+        ("main.json", "development"),
+    ]:
+        cfg = {**base, **read(X / file), "schema_version": 3}
+        cfg.pop("base")
+        path = tmp_path / file.replace("/", "-")
+        write(path, cfg)
+        if split == "development":
+            with pytest.raises(ValueError, match="seeds"):
+                resolve(path)
+        else:
+            assert "seeds" not in resolve(path, split=split)
+
+
+def test_clipped_eos():
+    from vbl_experiments.trajectories.schema import project
+
+    draw = dict(length=3, token_ids=[8, 9, 10], text="future", eos=True)
+    for cap in (2, 3, 4):
+        item = project({"draws": [draw]}, 1, cap)["draws"][0]
+        assert item["eos"] == (cap >= 3)
+        assert ("text" in item) == (cap >= 3)
+    assert not project({"draws": [dict(draw, eos=False)]}, 1, 3)["draws"][0]["eos"]
+
+
+def test_preflight_reserve():
+    from types import SimpleNamespace
+
+    from vbl.models.context import ContextWindow
+    from vbl_experiments.limits import check_context
+
+    cfg = resolve(X / "main.json", inspection=True)
+    cfg["model"]["output_protocol"] = {"mode": "tagged", "start": "<x>", "end": "</x>"}
+
+    class Tokenizer:
+        def encode(self, text, **kwargs):
+            return list(text)
+
+    adapter = SimpleNamespace(
+        context_window=ContextWindow(600, "test", 600, None, None), tokenizer=Tokenizer()
+    )
+    check_context(cfg, adapter, 10, 256)
+    with pytest.raises(ValueError, match="answer reserve"):
+        check_context(cfg, adapter, 80, 512)
+
+
+@pytest.mark.parametrize(
+    "name,context,raw,pred,cap,interval",
+    [
+        ("qwen2.5-1.5b-instruct", 2048, 1024, 512, 512, 16),
+        ("deepseek-r1-distill-qwen-1.5b", 4096, 3072, 2048, 1536, 32),
+    ],
+)
+def test_profiles(name, context, raw, pred, cap, interval):
+    from vbl_experiments.config import component_config
+    from vbl_policies.registry import LEARNED, METHODS
+
+    x = X.parent / name
+    with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
+        resolve(x / "main.json")
+    cfg = resolve(x / "main.json", budgets=[64])
+    assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
+    assert cfg["model"]["max_model_len"] == context
+    assert cfg["workflow"]["reasoning_hard_cap"] == cap
+    assert cfg["task"]["contract"] == "numeric_final@1"
+    source = resolve(x / "collect.json", split="collection")
+    assert source["collection"]["hard_cap"] == raw
+    for method in LEARNED:
+        t = resolve(x / "train" / f"{method}.json", split="training")
+        spec = component_config("predictors/" + method, name)
+        assert t["trajectory_version"] == source["version"]
+        assert (spec["model"], spec["interval"], spec["data"]["hard_cap"]) == (name, interval, pred)
+
+
+def test_v2_migration(tmp_path):
+    cfg = {**read(X / "base.json"), **read(X / "main.json")}
+    cfg.pop("base")
+    cfg.update(schema_version=2, task="numeric", reasoning_budgets_per_query=[64])
+    write(tmp_path / "bad", cfg)
+    with pytest.raises(ValueError, match="unknown configuration"):
+        resolve(tmp_path / "bad")
+    cfg.pop("runtime")
+    cfg.pop("workflow_overrides")
+    write(tmp_path / "legacy", cfg)
+    old = resolve(tmp_path / "legacy")
+    assert old["task"]["contract"] == "numeric_boxed@1"
+    assert old["workflow"]["reasoning_hard_cap"] == 256

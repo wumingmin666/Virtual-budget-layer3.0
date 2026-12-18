@@ -9,7 +9,7 @@ from types import MappingProxyType
 from uuid import uuid4
 from weakref import WeakSet
 
-from vbl import VBLRuntime
+from vbl import Reason, VBLRuntime
 from vbl.control import Policy
 from vbl.errors import CapacityError
 from vbl.models import ModelAdapter
@@ -32,7 +32,6 @@ from .results import (
 
 _NO_ANSWER = AnswerBudget.none()
 _GREEDY = Sampling()
-_THINK = OutputProtocol()
 
 
 class ReasoningWorkflow:
@@ -48,7 +47,7 @@ class ReasoningWorkflow:
         finalization_mode: str = "prompt_only",
         reasoning_sampling: Sampling = _GREEDY,
         answer_sampling: Sampling = _GREEDY,
-        output_protocol: OutputProtocol | None = _THINK,
+        output_protocol: OutputProtocol | None = None,
         finalize_on_policy_finish: bool = False,
         backend_id: str = "default",
         event_dir: Path | None = None,
@@ -148,17 +147,19 @@ class ReasoningWorkflow:
             )
             requests[sid] = Submission(ids, req, cap)
         stage = self.executor.execute(
-            batch_id, "reasoning", requests, plan.reasoning_budget, prepared
+            batch_id,
+            "reasoning",
+            requests,
+            plan.reasoning_budget,
+            prepared,
+            requirement=getattr(self.factory, "feature_requirement", None),
         )
         answers = {}
         for sid, row in stage.rows.items():
-            visible = io.visible(row.text, opened[sid])
             if row.reason in FAILED:
                 answer = AnswerResolution(False, row.reason.value, row.text)
-            elif visible is None:
-                answer = AnswerResolution(False, "thinking")
             else:
-                answer = self.task.contract.resolve_reasoning(visible)
+                answer = io.resolve(self.task, row.text, opened[sid], eos=row.reason is Reason.EOS)
             answers[sid] = answer
         return ReasoningResult(plan, stage, MappingProxyType(answers), batch_id, self._owner)
 

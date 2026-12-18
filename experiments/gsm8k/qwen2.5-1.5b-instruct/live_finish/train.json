@@ -1,7 +1,0 @@
-{
-  "base": "../base.json",
-  "policy": "live_finish",
-  "trajectory_version": "raw-v1",
-  "version": "study-1",
-  "training": "live_finish/qwen2.5-1.5b-instruct"
-}

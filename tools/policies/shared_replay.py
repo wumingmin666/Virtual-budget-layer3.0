@@ -3,6 +3,7 @@
 from importlib import import_module
 from pathlib import Path
 
+from vbl.models import hidden_spec
 from vbl_experiments.config import resolve
 from vbl_experiments.manifest import ROOT, read
 from vbl_experiments.protocol import partition, publication, require_source, training_identity
@@ -29,7 +30,7 @@ def verified_source(folder, source, name, model=None, config=None):
     ):
         raise ValueError("need standard predictor directory for private replay caches")
     cfg = resolve(
-        config or ROOT / "experiments" / ds / mid / name / "train.json", paths, "training"
+        config or ROOT / "experiments" / ds / mid / "train" / f"{name}.json", paths, "training"
     )
     if cfg["policy"] != name:
         raise ValueError("wrong replay training config")
@@ -47,6 +48,8 @@ def verified_source(folder, source, name, model=None, config=None):
     raw = dict(reader.protocol, save_text=reader.meta["save_text"])
     expected, prompts, index, adapter = describe(cfg, raw, meta["smoke"])
     split = partition(index)
+    if meta.get("feature_spec") != hidden_spec(adapter.config).identity():
+        raise ValueError("predictor feature specification differs from replay model")
     if (
         expected != reader.protocol
         or split != meta["partition"]
@@ -81,9 +84,9 @@ def held_out(folder, source, name, model=None, config=None):
 
         label_endpoints(rows, context)
     if name == "greedy_gain":
+        from vbl_policies.common.hidden import PromptEncoder
         from vbl_policies.common.initial_data import initial_states
         from vbl_policies.greedy_gain.protocol import FEATURE
-        from vbl_policies.greedy_gain.training.encoder import PromptEncoder
 
         features, _ = initial_states(rows, context, PromptEncoder, FEATURE)
     else:

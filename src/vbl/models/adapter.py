@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal, cast
 
 from ..errors import CapabilityError, CapacityError
-from .context import resolve_context_window
+from .metadata import ModelMetadata, require_generation
 from .request import GenerationRequest
 
 SystemPromptPolicy = Literal["native_default", "explicit", "none", "preformatted"]
@@ -86,17 +86,18 @@ class ModelAdapter:
         from transformers import AutoConfig, AutoTokenizer, GenerationConfig
 
         self.model = model
-        self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True)
         self.config = AutoConfig.from_pretrained(model, local_files_only=True)
-        self.context_window = resolve_context_window(self.config, self.tokenizer, max_model_len)
+        require_generation(self.config)
+        self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True)
         try:
             generation = GenerationConfig.from_pretrained(model, local_files_only=True)
         except OSError:
-            generation = GenerationConfig.from_model_config(self.config)
-        eos = generation.eos_token_id
-        if eos is None:
-            eos = self.tokenizer.eos_token_id
-        self.eos_ids = frozenset(eos if isinstance(eos, list) else (() if eos is None else (eos,)))
+            generation = None
+        self.metadata = ModelMetadata.resolve(
+            self.config, self.tokenizer, generation, max_model_len
+        )
+        self.context_window = self.metadata.context
+        self.eos_ids = self.metadata.eos_token_ids
 
     def render(
         self, user_content: str, *, policy: str = "native_default", system_prompt: str | None = None
@@ -109,7 +110,18 @@ class ModelAdapter:
             system_prompt=system_prompt,
         )
 
-    def decode(self, token_ids: tuple[int, ...]) -> str:
+    def decode(self, token_ids: tuple[int, ...], *, preserve: tuple[str, ...] = ()) -> str:
+        """Retain configured delimiters even when the tokenizer marks them special."""
+        if preserve:
+            special = set(self.tokenizer.all_special_ids)
+            keep = {
+                self.tokenizer.convert_tokens_to_ids(t)
+                for t in preserve
+                if t in self.tokenizer.all_special_tokens
+            }
+            if keep:
+                ids = [i for i in token_ids if i not in special or i in keep]
+                return str(self.tokenizer.decode(ids, skip_special_tokens=False))
         return str(self.tokenizer.decode(list(token_ids), skip_special_tokens=True))
 
     def prepare(
@@ -124,7 +136,7 @@ class ModelAdapter:
             if request.prompt_token_ids is not None
             else list(self.tokenizer.encode(request.prompt, add_special_tokens=False))
         )
-        if any(token >= self.config.vocab_size for token in ids):
+        if any(token >= self.metadata.vocab_size for token in ids):
             raise ValueError("input token outside model vocabulary")
         try:
             self.context_window.require_capacity(len(ids), hard_cap)

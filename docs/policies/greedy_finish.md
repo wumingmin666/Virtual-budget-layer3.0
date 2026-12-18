@@ -1,5 +1,7 @@
 # GreedyFinish · 贪心完成
 
+> 预测头输出为 M + 1（完成区间及未完成）。M = 训练覆盖上限 H / 预测间隔 W。见[两模型维度表](README.md#预测网格与输出维度)及本方法的 [Qwen](../../configs/predictors/greedy_finish/qwen2.5-1.5b-instruct.json) 和 [DeepSeek](../../configs/predictors/greedy_finish/deepseek-r1-distill-qwen-1.5b.json) 配置。下文的 256 / 16 仅用于演示公式与张量形状。
+
 **每批只预测一次，每轮重新排序。** GreedyFinish 估计每道题还需要多少推理 Token 才会自然结束，再把下一片预算优先给单位期望成本下完成收益最高的请求。
 
 [方法目录](README.md) · [分配算法](#3-预算分配算法) · [预测器](#4-predictor-设计) · [训练](#5-predictor-训练) · [手算与复现](#6-完整计算示例) · [运行命令](#7-代码结构与使用方法) · [实验结论](#8-实验验证与局限性)
@@ -26,7 +28,6 @@
 | 运行时可见信息 | 初始预测、当前预算与请求状态，无需参考答案 |
 
 ### 1.4 方法来源
-
 
 ## 2. 问题定义与优化目标
 
@@ -184,11 +185,13 @@ GreedyFinish 只提交 `Grant`。低分不会触发主动终止。运行结束�
 
 ### 3.6 计算复杂度与额外开销
 
-设一次决策有 $M$ 道候选题，每题至多有 $J=H/W$ 个可达端点。扫描快照为 $O(N)$。当前 `index()` 对每条曲线的端点排序，按一般排序上界，评分和跨题排序合计为 $O(MJ\log(J+1)+M\log(M+1))$。实际端点按递增顺序构造，当前每题最多 16 个。保存预测曲线占 $O(NJ)$，逐题评分和排名额外占 $O(M+J)$，另需读取本轮增量事件。
+设一次决策有 $M$ 道候选题，每题至多有 $J=H/W$ 个可达端点。扫描快照为 $O(N)$。当前 `index()` 对每条曲线的端点排序，按一般排序上界，评分和跨题排序合计为 $O(MJ\log(J+1)+M\log(M+1))$。实际端点按递增顺序构造，算例每题最多 16 个。保存预测曲线占 $O(NJ)$，逐题评分和排名额外占 $O(M+J)$，另需读取本轮增量事件。
 
 以上不含模型前向。每批由生成模型完成初始 Prefill，策略对最后一个有效位置的向量运行一次预测头。观测与预测分别计时。无论后面续额多少次，均复用这批曲线。
 
 ## 4. Predictor 设计
+
+输入宽度 `D` 取自[文本模型元数据](../guides/model-compatibility.md)。以下 1,536 维和参数量以 Qwen2.5-1.5B-Instruct 为例。更换模型时，首层输入随 `D` 调整，输出仍由本方法的预测目标与窗口决定。即使宽度相同，模型指纹改变也须重新训练。
 
 ### 4.1 预测目标
 
@@ -198,7 +201,7 @@ Predictor 学习的是**给定一道题，自然 EOS 第一次出现在哪个长
 
 **在线推断。** 注册整批请求后，Runner 在第一次授权前通过 `observations(context)` 请求每题长度 0 的状态。vLLM 的同一个 Qwen2.5-1.5B-Instruct 完成 Prefill，返回最终归一化后、词表投影前的 BF16 向量，形状为 `[题数, 1536]`。第 `i` 题输入长度为 `ℓᵢ` 时，向量对应位置 `ℓᵢ−1`。例如长度 87 和 144 的两题分别取 86 和 143。后端保存待采样状态，获得额度才采样第一个输出。
 
-**离线训练。** [PromptEncoder](../../src/vbl_policies/greedy_finish/training/encoder.py) 使用相同模型与输入 IDs，通过 [last_hidden](../../src/vbl_policies/common/hidden.py) 在因果前向中按有效长度选取末位，排除右侧 padding。两条路径都遵守 `post_norm_last_valid_bf16_v1`，不同引擎的浮点计算可能改变曲线。
+**离线训练。** [PromptEncoder](../../src/vbl_policies/common/hidden.py) 使用相同模型与输入 IDs，通过 [last_hidden](../../src/vbl_policies/common/hidden.py) 在因果前向中按有效长度选取末位，排除右侧 padding。两条路径都遵守 `post_norm_last_valid_bf16_v1`，不同引擎的浮点计算可能改变曲线。
 
 训练时每题缓存一份 BF16 向量，缓存键包含提取位置版本、模型与分词器摘要、实验协议和实际输入 IDs。拟合时转为 FP32。主干保持 `eval()` 并关闭梯度，只有 GreedyFinish 私有的预测头更新参数。输入不含已生成推理、标准答案、预算档位或时间片。
 
@@ -253,12 +256,12 @@ $$
 
 | 参数 | 正式采集设置 |
 |---|---|
-| 模型、输入 | 冻结 Qwen2.5-1.5B-Instruct，BF16，[数值任务](../../configs/tasks/numeric.json)与实际聊天模板 |
+| 模型、输入 | 冻结 Qwen2.5-1.5B-Instruct，BF16，[数值任务](../../configs/tasks/numeric_final.json)与实际聊天模板 |
 | 生成参数 | 温度 0.7，`top_p=0.95`，允许自然 EOS |
-| 采样 | 根种子 1301，每题 20 个由题目及编号等信息确定的种子，每条最多 256 Token |
+| 采样 | 根种子 1301，每题 20 个由题目及编号等信息确定的种子，Qwen 每条最多 1024 Token |
 | 记录 | 输入与输出 Token IDs、可选文本、编号、种子、长度、EOS 和结束原因，无评分 |
 
-每条轨迹都可以用满 256 Token，避免因批内竞争提前截断。采集期间不执行补答或评分。训练时根据保存的输入 IDs 提取每题一份特征，20 次采样只用于估计完成分布。
+每条轨迹都可以用满对应的采集上限，避免因批内竞争提前截断。采集期间不执行补答或评分。训练时根据保存的输入 IDs 提取每题一份特征，20 次采样只用于估计完成分布。
 
 ### 5.3 从轨迹构造软标签
 
@@ -277,7 +280,7 @@ $$
 | 第 256 个 Token 恰好 EOS | 16 | 2 | 0.10 |
 | 到 256 仍未 EOS | 17 | 3 | 0.15 |
 
-第 `k` 类的目标 `yₖ` 为对应次数除以 20。这道题在 128 内完成的经验概率是 `0.25 + 0.50 = 0.75`，在 256 内为 `0.85`。正式训练的 120,000 条轨迹由此聚合成 **6,000 对“题目向量与 17 维概率标签”**。一题在一个训练轮次中只占一行。
+第 `k` 类的目标 `yₖ` 为对应次数除以 20。这道题在 128 内完成的经验概率是 `0.25 + 0.50 = 0.75`，在 256 内为 `0.85`。正式训练的 120,000 条轨迹由此聚合成 6,000 对题目向量与概率标签，标签维度为训练上限除以预测间隔再加一。一题在一个训练轮次中只占一行。
 
 ### 5.4 损失函数
 
@@ -311,7 +314,7 @@ $$
 \left[r_i(t)(1-F_i(t))^2+(1-r_i(t))F_i(t)^2\right].
 $$
 
-这里 `N` 是选模题数，`brier` 为 16 个端点分数的平均值，越低越好。Brier 只用于诊断。尤其要检查短窗口是否高估，因为主分数会选取所有跨度中最大的比值，一个被高估的短窗口就可能让题目排到前面。
+这里 `N` 是选模题数，`brier` 为全部预测端点分数的平均值，越低越好。Brier 只用于诊断。尤其要检查短窗口是否高估，因为主分数会选取所有跨度中最大的比值，一个被高估的短窗口就可能让题目排到前面。
 
 **调度表现。** 锁定权重后，用预留的 300 题各 20 条轨迹回放。每轮每题取一条，所有对照使用相同的 EOS 长度与截断标记。固定预算、时间片和槽位数，比较 Fixed、RoundRobin、使用训练集总体分布的 GreedyFinish、MLP 和线性头。观察自然完成题数、实际推理消耗和每千推理 Token 完成数。再改变时间片或槽位数，检查排序在不同调度条件下的作用。
 
@@ -419,67 +422,15 @@ with VBLRuntime(FakeBackend()) as rt:
 | 预测窗口、使用条数及上限、网络、优化器 | [预测器配置](../../configs/predictors/greedy_finish/qwen2.5-1.5b-instruct.json) |
 | 单题推理上限、采样、补答 | [工作流配置](../../configs/workflows/reasoning.json) |
 | 数据集、模型、批大小、平均预算、推理种子 | [公共实验配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/base.json) |
-| 训练及对照方法与权重版本 | [方法实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/) |
+| 训练来源与权重版本 | [训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/train/greedy_finish.json) |
 
 ### 7.3 运行与接入
 
-线上要求[补丁版 vLLM V1 的单模型观测能力](../guides/backend.md#5-在同一请求上读取隐藏状态)。实验入口自动核对基础模型指纹。Python 接入将原来的 `encoder=...` 改为 `model_sha256=...`，传入实际生成模型的文件摘要。推断时只加载本方法的预测头，`training/encoder.py` 仅供离线提取与对照。首轮观测缺失、行顺序或位置异常、宽度或精度不匹配时直接报错。
-
-#### 小规模复现
-
-第 6 章无需 GPU 或权重。以下真实模型命令从项目根执行，环境和资源位置见[实验指南](../guides/experiments.md)。已有正式 study-1 权重时，直接从预检开始。
+按[公共步骤](README.md#训练与接入)准备本方法的独立权重。先预览 Qwen 对照配置，预算仅供演示。
 
 ```bash
-py=.venv/bin/python
-x=experiments/gsm8k/qwen2.5-1.5b-instruct
-gf="$x/greedy_finish"
-export HF_HUB_OFFLINE=1 VLLM_ENABLE_V1_MULTIPROCESSING=0
-export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
-export PYTHONPATH=.deps/vllm:src
-"$py" scripts/run.py --config "$gf/run.json" --formal --check
+PYTHONPATH=src python3 scripts/run.py --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --methods fixed round_robin greedy_finish --budgets 128 192 --preview
 ```
-
-预检检查数据、基础模型、协议和权重，不初始化生成引擎。默认配置应列出 GreedyFinish、RoundRobin、Fixed 三种方法，1,319 题、42 批、18 个运行单元。下面两条命令分别启动小规模验证和全量对照，需可用 GPU。使用未占用的输出目录。
-
-```bash
-trial=$(mktemp -d /tmp/vbl-trial.XXXXXXXX) || exit 1
-"$py" scripts/run.py --config "$gf/run.json" --limit 39 --record-level decision \
-  --output "$trial/greedy-finish-39"
-"$py" scripts/run.py --config "$gf/run.json" --formal --record-level decision \
-  --output results/experiments/greedy-finish-full
-```
-
-小规模验证取首个种子，39 题分成 32 和 7 两批。两档预算、三种方法共 6 个单元、234 条评分，其中 GreedyFinish 做 4 次批预测。全量对照使用三个种子，输出包含逐题预测、预算、决策和评分。
-
-#### 从头采集与训练
-
-先执行上面的环境设置。六种方法只需采集一次，已有兼容的 `raw-v1` 时直接执行训练命令。原生采集的环境和独立版本设置见[使用指南](../guides/shared-trajectories.md)。已有同名版本时选择新的版本号，并在自己的运行配置中同步设置 `predictor_version`。
-
-```bash
-# 公共版本只采集一次，已有匹配版本时跳过下一行
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl --version raw-v1
-"$py" scripts/train.py --config "$gf/train.json" --version study-1
-```
-
-正式训练默认从 `raw-v1` 读取，权重位于 `artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/study-1/`。用 `--source-version` 改变输入版本，`--version` 指定新权重版本。[小样本试训和回放](../guides/shared-trajectories.md)使用项目外目录，试训权重仅限开发分区。
-
-#### Python 接入
-
-```python
-from pathlib import Path
-from vbl_experiments.manifest import fingerprint, model_files
-from vbl_policies import build_factory
-
-model = Path("models/llm/Qwen2.5-1.5B-Instruct")
-path = Path("artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/greedy_finish/study-1")
-factory = build_factory(
-    "greedy_finish", checkpoint=path / "predictor.json",
-    model_sha256=fingerprint(model_files(model)),
-    quantum=16, capacity=32,
-)
-```
-
-将 `factory` 作为 `reasoning_policy_factory` 传给 `ReasoningWorkflow`。直接接入时，调用方负责使用与训练一致的模板与采样设置。通过实验入口时会自动检查生成协议。
 
 ### 7.4 权重兼容性
 

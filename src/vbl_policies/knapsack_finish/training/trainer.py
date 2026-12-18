@@ -17,8 +17,9 @@ from ..protocol import FEATURE
 def conditional_metrics(predicted, observed, interval, draws):
     """Brier on surviving trajectories, weighted by survivors per question."""
     result = []
-    for age in (64, 128, 192):
-        for extra in (16, 32, 64):
+    windows = predicted.shape[1]
+    for age in sorted({max(1, windows * q // 4) * interval for q in range(1, 4)}):
+        for extra in sorted({interval, 2 * interval, 4 * interval, windows * interval - age}):
             if age % interval or extra % interval or age + extra > interval * predicted.shape[1]:
                 continue
             i, j = age // interval - 1, (age + extra) // interval - 1

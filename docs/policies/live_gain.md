@@ -1,6 +1,8 @@
 # LiveGain · 动态增益
 
-**每轮比较继续推理和现在作答的最终正确率。** LiveGain 从生成后端读取当前前缀的 Hidden State，预测包含立即停止在内的 17 个端点正确率。滚动背包在整批请求中选择净收益最高的跨度组合，每轮最多给 8 题各发 16 Token。
+> 预测头输出为 M + 1（含立即停止的相对端点）。M = 训练覆盖上限 H / 预测间隔 W。见[两模型维度表](README.md#预测网格与输出维度)及本方法的 [Qwen](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json) 和 [DeepSeek](../../configs/predictors/live_gain/deepseek-r1-distill-qwen-1.5b.json) 配置。下文的 256 / 16 仅用于演示公式与张量形状。
+
+**每轮比较继续推理和现在作答的最终正确率。** LiveGain 从生成后端读取当前前缀的 Hidden State，预测包含立即停止在内的 M + 1 个端点正确率。滚动背包在整批请求中选择净收益最高的跨度组合，每轮最多给 8 题各发 16 Token。
 
 [方法目录](README.md) · [分配算法](#3-预算分配算法) · [预测器](#4-predictor-设计) · [训练](#5-predictor-训练) · [手算与复现](#6-完整计算示例) · [运行命令](#7-代码结构与使用方法)
 
@@ -21,10 +23,10 @@
 | 正式标识与调度类 | `live_gain` · `LiveGainPolicy` |
 | 优化目标 | 在共享推理预算内提高最终答对题数的期望，计入直接作答和补答 |
 | 预测时机 | 初始 Prefill 后和各轮新增的开放前缀末位 |
-| 输入与输出 | 当前 1,536 维 Hidden State → 17 个相对预算端点的最终正确率 |
+| 输入与输出 | 当前 `D` 维 Hidden State → M + 1 个相对预算端点的最终正确率 |
 | 分配方式 | 滚动多选背包、允许零推理、提前 EOS 回收、无正收益可停推 |
 | 运行时可见信息 | 模型观测、已提交长度、硬上限、池余额、注册顺序。无参考答案或在线试答 |
-| 正式配置 | GSM8K、Qwen2.5-1.5B-Instruct、W=16、Q=16、K=8、单题上限 256 |
+| 正式配置 | GSM8K、Qwen2.5-1.5B-Instruct、W=16、Q=16、K=8、单题上限 512 |
 
 ### 1.4 方法来源
 
@@ -128,7 +130,7 @@ $$
 读取候选、当前余额与单题余量
 按本批前缀缓存找出缺少预测的请求
 向生成后端申请这些末位向量，检查行序与位置
-用 LiveGain 头批量预测 17 个端点，减去当前停止基准
+用 LiveGain 头批量预测 M + 1 个端点，减去当前停止基准
 对所有请求重新裁剪可行跨度，加入零选项
 多选背包求整批追加计划，按完整净收益选择前 K 题
 有计划时原子提交每题最多 Q 个 Token
@@ -154,6 +156,8 @@ $$
 令候选数为 $N$，窗口数 $M=256/W$，预算网格数 $B=\lfloor U/W\rfloor$。每轮最多检查 $O(NBM)$ 个背包转移，当前求解器为稳定裁决存储跨度元组，单次元组操作额外花费至多 $O(N)$。排序为 $O(N\log N)$，预测缓存为 $O(NM)$。减少预测行数不代表端到端耗时等比例下降，初始 Prefill、末位补算、背包和补答都需要实际测量。
 
 ## 4. Predictor 设计
+
+输入宽度 `D` 取自[文本模型元数据](../guides/model-compatibility.md)。以下 1,536 维和参数量以 Qwen2.5-1.5B-Instruct 为例。更换模型时，首层输入随 `D` 调整，输出仍由本方法的预测目标与窗口决定。即使宽度相同，模型指纹改变也须重新训练。
 
 ### 4.1 预测目标
 
@@ -212,14 +216,12 @@ $$
 
 ### 5.2 读取轨迹与准备端点评分
 
-[公共采集配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/collect.json)控制库容量和根种子。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/train.json)的 `trajectory_version` 默认选择 `raw-v1`，`version` 默认发布 `study-1`。本方法通过 `data.draws_per_question` 和 `data.hard_cap` 选取每题前 20 条、每条最多 256 Token。已有相同原始库时跳过采集，直接执行训练。`--prepare-only` 只准备本方法的数据。详见[共享轨迹使用指南](../guides/shared-trajectories.md)。
-
 `derived` 中的[端点补答和评分](../../src/vbl_policies/common/answer_data.py)按方法隔离。仅改变评分规则时可复用补答。两个 Gain 方法使用相同的基础轨迹和补答配置，仍会分别运行补答，结果可能有差异。`probe_cost` 记录构建当前端点所需的实际成本。
 
-公共采集只生成基础轨迹，根种子 1301，温度 0.7、top-p 0.95，允许自然 EOS，硬上限 256。以下步骤在本方法的私有准备阶段执行，补答采用[正式工作流](../../configs/workflows/reasoning.json)。
+公共采集只生成基础轨迹，根种子 1301，温度 0.7、top-p 0.95，允许自然 EOS，Qwen 原始上限 1024。以下步骤在本方法的私有准备阶段执行，补答采用[正式工作流](../../configs/workflows/reasoning.json)。
 
 1. 从公共库选择实际输入 IDs、推理 IDs、种子、长度和 EOS 标记。
-2. 每 16 Token 从原始 IDs 截取前缀，含空前缀。按 `numeric_boxed@1` 解析，已有合规答案时直接评分。
+2. 每 16 Token 从原始 IDs 截取前缀，含空前缀。按 `numeric_final@1` 和可见输出边界解析，已有合规答案时直接评分。
 3. 没有合规答案时执行一次约束补答，温度 0、top-p 1、种子 0，每题独立保证最多 16 Token。补答仍无效计错。引擎异常或无效参考答案中止准备。
 4. 用 NumericScorer 记录 `success`，同时保存 `sources`、`answer_tokens` 和实际补答次数 `requests`。同题零预算贪心补答只生成一次，EOS 后复用首次覆盖终点的评分和逻辑成本。
 5. 补答结束后单独使用冻结模型对原始轨迹做因果前向，按 $P+a-1$ 提取所有开放前缀。BF16 缓存按来源、模型、分区、特征协议和网格校验。只提取训练与选模分区，独立回放另行执行。
@@ -333,7 +335,7 @@ assert knapsack(second, 16) == {"A": 0, "B": 16}
 | 文件 | 职责 |
 |---|---|
 | [policy.py](../../src/vbl_policies/live_gain/policy.py) · [factory.py](../../src/vbl_policies/live_gain/factory.py) | 端点校验、净收益转换、模型绑定和装配 |
-| [predictor/](../../src/vbl_policies/live_gain/predictor/) · [protocol.py](../../src/vbl_policies/live_gain/protocol.py) | 私有 17 维网络、推断、完整作答协议 |
+| [predictor/](../../src/vbl_policies/live_gain/predictor/) · [protocol.py](../../src/vbl_policies/live_gain/protocol.py) | 私有端点预测网络、推断、完整作答协议 |
 | [私有准备](../../src/vbl_policies/live_gain/training/__init__.py) · [端点采集](../../src/vbl_policies/common/answer_data.py) | 从已保存的前缀运行补答，独立保存补答与配对评分 |
 | [labels.py](../../src/vbl_policies/live_gain/training/labels.py) · [metrics.py](../../src/vbl_policies/live_gain/training/metrics.py) · [trainer.py](../../src/vbl_policies/live_gain/training/trainer.py) | 相对网格、收益损失、诊断、主模型和对照选模 |
 | [rolling.py](../../src/vbl_policies/common/rolling.py) · [optimization.py](../../src/vbl_policies/common/optimization.py) | 轮次、观测、缓存、多选背包与排序 |
@@ -342,86 +344,15 @@ assert knapsack(second, 16) == {"A": 0, "B": 16}
 
 ### 7.2 配置入口
 
-[调度配置](../../configs/policies/live_gain.json)设置 K、Q。[模型与训练配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)设置 W、轨迹选取范围、网络和优化参数。[实验目录](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/)提供 `train.json` 和 `run.json`。公共 `collect.json` 放在实验目录的上一级，六种方法按来源版本复用。权重默认版本为 `study-1`。
+[调度配置](../../configs/policies/live_gain.json)设置 K、Q。[模型与训练配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)设置 W、轨迹选取范围、网络和优化参数。[训练入口](../../experiments/gsm8k/qwen2.5-1.5b-instruct/train/live_gain.json)指定原始版本和发布权重。公共 `collect.json` 与 `main.json` 位于模型实验目录，六种方法按来源版本复用。权重默认版本为 `final-1`。
 
 ### 7.3 运行与接入
 
-按[后端指南](../guides/backend.md#5-在同一请求上读取隐藏状态)准备补丁版 vLLM V1、GPU、模型和数据。在项目根目录执行。
+按[公共步骤](README.md#训练与接入)准备本方法的独立权重。先预览 Qwen 对照配置，预算仅供演示。
 
 ```bash
-export PYTHONPATH=.deps/vllm:src VLLM_ENABLE_V1_MULTIPROCESSING=0
-export VLLM_USE_V2_MODEL_RUNNER=0 VLLM_USE_FLASHINFER_SAMPLER=0
-export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2
-py=.venv/bin/python
-x=experiments/gsm8k/qwen2.5-1.5b-instruct
-lg="$x/live_gain"
+PYTHONPATH=src python3 scripts/run.py --config experiments/gsm8k/qwen2.5-1.5b-instruct/main.json --methods fixed round_robin live_gain --budgets 128 192 --preview
 ```
-
-#### 小规模复现
-
-脚本将所有试训和验证产物放在项目外的独立临时目录。小样本权重仅限开发分区。
-
-```bash
-trial=$(mktemp -d /tmp/vbl-live-gain-XXXXXXXX) || exit 1
-root="$trial/artifacts"
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl \
-  --version trial --smoke 24 14 --artifact-root "$root"
-"$py" scripts/train.py --config "$lg/train.json" --source-version trial \
-  --version checked --artifact-root "$root"
-"$py" - "$lg/run.json" "$trial/run.json" <<'PY'
-import json, sys
-from pathlib import Path
-source, target = map(Path, sys.argv[1:])
-cfg = json.loads(source.read_text())
-cfg["base"] = str((source.parent / cfg["base"]).resolve())
-cfg["methods"] = [dict(policy="live_gain", predictor_version="checked")]
-target.write_text(json.dumps(cfg))
-PY
-"$py" scripts/run.py --config "$trial/run.json" --artifact-root "$root" \
-  --limit 16 --record-level trace --output "$trial/run"
-```
-
-`--limit 16` 取开发集前 16 题及第一个生成种子。两档预算分别查看 `runs/live_gain/budget-*/seed-0/` 中的 `workflow_summary.json`、`events/` 和 `evaluation/evaluation_summary.json`。
-
-可选回放使用同一终端变量，首次运行单独生成留出题的补答、评分和前缀特征。按已生成长度分组的对照曲线来自 `selection.json` 中仅用训练题统计的 `age_baseline`。每轮每题只取一条轨迹，按真实 EOS 和选中端点的作答成本结算。使用网格对齐的平均预算以便与 Fixed 比较。检查并汇报后清理本次临时目录。
-
-```bash
-key=gsm8k/qwen2.5-1.5b-instruct/live_gain
-"$py" -m tools.policies.live_gain.replay \
-  --model models/llm/Qwen2.5-1.5B-Instruct \
-  --predictor "$root/predictors/$key/checked" --source "$root/trajectories/gsm8k/qwen2.5-1.5b-instruct/trial" \
-  --rates 128 192 --capacity 8 --quantum 16 --output "$trial/replay.json"
-```
-
-#### 从头采集与训练
-
-正式配置包含 LiveGain、RoundRobin 和 Fixed。初次采集与训练需要未占用的版本目录。已有匹配权重时从运行检查开始。
-
-```bash
-# 公共版本只采集一次，已有匹配版本时跳过下一行
-"$py" scripts/collect.py --config "$x/collect.json" --engine vbl
-"$py" scripts/train.py --config "$lg/train.json"
-"$py" scripts/run.py --config "$lg/run.json" --formal --check
-"$py" scripts/run.py --config "$lg/run.json" --formal --record-level decision \
-  --output results/experiments/live-gain-full
-```
-
-#### Python 接入
-
-```python
-from pathlib import Path
-from vbl_experiments.manifest import fingerprint, model_files
-from vbl_policies import build_factory
-
-model = Path("models/llm/Qwen2.5-1.5B-Instruct")
-root = Path("artifacts/predictors/gsm8k/qwen2.5-1.5b-instruct/live_gain")
-factory = build_factory(
-    "live_gain", checkpoint=root / "study-1/predictor.json",
-    model_sha256=fingerprint(model_files(model)), quantum=16, capacity=8,
-)
-```
-
-将 `factory` 作为 `reasoning_policy_factory` 传给 `ReasoningWorkflow`。直接接入时调用方保证实际模型、模板和完整作答协议一致，设置 `finalize_on_policy_finish=True`。实验入口自动检查协议。`cache_predictions=False` 仅用于核对缓存行为。
 
 ### 7.4 权重兼容性
 

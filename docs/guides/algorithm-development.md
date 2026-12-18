@@ -14,9 +14,9 @@
 | `src/vbl_policies/registry.py` | 登记唯一正式 ID，接入工厂 | 只做注册和分发，不放评分、特征、调度或方法特例 |
 | `configs/policies/<id>.json` | 设置本方法的 K、Q、窗口或其他公开参数 | 不覆盖公共生成参数，不修改对照方法配置 |
 | `configs/predictors/<id>/<model>.json` | 定义模型绑定、训练采样、网络结构与选模参数 | 仅学习型策略需要。按方法和基础模型分别训练 |
-| `experiments/<dataset>/<model>/<id>/` | 引用公共 base，新增 run 和按需新增 collect、train | 主对照不能私自覆盖数据、批次、预算、补答、评分或生成种子 |
+| `experiments/<dataset>/<model>/` | 在 main.json 登记方法，按需新增 train/<id>.json，复用 collect.json | 主对照不能私自覆盖数据、批次、预算、补答、评分或生成种子 |
 | `tests/policies/`、`tests/experiments/` | 增加方法单测和跨层验收 | 不删除或放宽既有断言来通过测试 |
-| `docs/policies/`、`docs/validation/`、`tools/policies/<id>/` | 增加说明、验收摘要、可选回放和分析 | 正式运行不得依赖工具、测试、示例、历史归档或本地路径 |
+| `docs/policies/`、`tools/policies/<id>/` | 增加说明、验收摘要、可选回放和分析 | 正式运行不得依赖工具、测试、示例、历史归档或本地路径 |
 | `src/vbl_policies/common/`、`preparation.py` | 优先调用现有接口 | 修改公共语义或新增复用机制应单独审查，并回归所有受影响方法 |
 
 **在一次算法变更中保持以下部分不变。**
@@ -91,7 +91,7 @@ with VBLRuntime(FakeBackend()) as rt:
 1. 在方法包暴露工厂。免训练方法加入 `METHODS`，在 `build_factory` 明确分发并拒绝权重，不能落到 RoundRobin。学习型方法加入 `LEARNED`，自动进入 `METHODS`，实现 `load(checkpoint, **options)` 和 `prepare_options(cfg, meta, model_dir, model_sha, options, generation_protocol)`。后者只做校验与绑定，不能修改共享配置或读取测试数据。
 2. 工厂按需声明 `needs_prompt`，`prepare(PolicyBatch)` 返回带正式 ID 的 `PreparedPolicy`。配额以内部 Query ID 为键。工厂可以持有冻结权重，不能保留上一批结果来给下一批调参。
 3. 共享来源接口参考 [GreedyFinish](../../src/vbl_policies/greedy_finish/training/prepare.py)，方法声明 `preparation_spec`、`prepare` 和 `fit_prepared`。只允许读取兼容的[公共原始轨迹](shared-trajectories.md)，使用条数和长度应预先声明。记录公共采集和私有准备成本。禁止跨方法复用特征、补答、评分、标签、训练缓存或权重。需要前缀特征和补答时，可参考 [LiveGain](../../src/vbl_policies/live_gain/training/__init__.py)。
-4. 在 `configs/policies` 新增与 ID 同名的配置，`method_id` 必须相同。添加[实验配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/live_gain/)和[预测器配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)。标准实验继承同一 `../base.json`。只新增训练、运行入口，引用实验目录的 `collect.json` 产物。`trajectory_version` 指向公共来源，`predictor_version` 指向训练输出。
+4. 在 `configs/policies` 新增与 ID 同名的配置，`method_id` 必须相同。添加[实验配置](../../experiments/gsm8k/qwen2.5-1.5b-instruct/train/live_gain.json)和[预测器配置](../../configs/predictors/live_gain/qwen2.5-1.5b-instruct.json)。训练配置引用 `../base.json`。运行配置在同模型的 `main.json` 增加方法条目，引用实验目录的 `collect.json` 产物。`trajectory_version` 指向公共来源，`predictor_version` 指向训练输出。
 5. 更新[方法目录](../policies/README.md)，以 [GreedyFinish](../policies/greedy_finish.md) 为八章模板。至少提供一个手算例子、可运行命令、权重兼容条件、实测结果和局限。试训脚本与产物进入项目外独立临时目录，复核和汇报后清理。正式发布按[实验指南](experiments.md)管理。
 
 ## 3. 线上信息和训练隔离
@@ -103,6 +103,8 @@ with VBLRuntime(FakeBackend()) as rt:
 | 冻结的私有预测头、批内已提交状态的数值缓存 | 第二份基础模型、未计费的试答、重复采样挑结果、跨批测试反馈更新 |
 | 训练阶段按协议生成私有标签，独立回放用于诊断 | 读取测试结果挑权重、K、Q、阈值或报告种子 |
 
+使用模型特征的方法在工厂中声明 [`feature_requirement`](model-compatibility.md#策略怎样声明能力)。声明要覆盖整轮运行可能访问的全部位置，包括初始位置、已提交前缀、训练宽度和恢复采样需求。运行环境和提供者由实验与后端检查。策略不得按模型名、固定隐藏层宽度或引擎环境变量选择路径。
+
 需要 Hidden State 时通过 `FeatureRequest(query_id, consumed)` 读取同一生成请求，检查行序和位置 $P+a-1$。零授权观测可以产生 Prefill 开销。不得用额外生成 Token 推进状态，不得持久化本次临时观测张量。离线因果提取只能用决策时可见的位置。若使用其他模型、外部检索或额外推理，另设资源条件并计入开销。
 
 ## 4. 同一张结果表要固定什么
@@ -113,7 +115,7 @@ with VBLRuntime(FakeBackend()) as rt:
 |---|---|
 | 数据与分批 | 相同版本、样本 ID、顺序、批大小 32。1,319 题共 42 批，末批 7 题。不得按方法重排、丢弃难题或跨批借额 |
 | 生成条件 | 相同权重指纹、Tokenizer、模板、BF16、后端与补丁、上下文、EOS 和停止条件。推理温度 0.7、top-p 0.95，生成种子 0、1、2 |
-| 推理账本 | 每批实际题数乘以 128 或 192，每题硬上限 256。每批单独结算。未用额度保留为未用，不能当作实耗 |
+| 推理账本 | 每批实际题数乘以用户指定的平均预算。Qwen 单题上限 512，DeepSeek 单题上限 1536。每批单独结算。未用额度保留为未用，不能当作实耗 |
 | 补答与评分 | [同一 Workflow](../../configs/workflows/reasoning.json)，每题独立预留 16，策略停止后允许一次约束贪心补答。相同契约、评分器、容差和分母，合法错误答案不重试 |
 | 学习条件 | 统一 6,000 道训练原题与 700 道验证原题，按题隔离。当前选模 400、独立回放 300。独立回放不参与调参。训练抽样、窗口、标签和网络可不同，公开实际采样量与成本 |
 | 方法变量 | 允许不同分配公式、K、Q、W、是否停推和观测频率，需预先声明。跨预算复用同一匹配权重。研究单个因素时固定其他因素并单列消融 |
