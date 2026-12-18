@@ -96,3 +96,59 @@ def test_fingerprint_includes_tokenizer_templates_and_shards(tmp_path):
     assert model_files(a) != model_files(b)
     (a / "vocab.tiktoken").write_text("different")
     assert model_files(a)["vocab.tiktoken"] != model_files(b)["vocab.tiktoken"]
+
+
+def test_render_prompt_chat_template_kwargs():
+    from vbl.models import ModelAdapter, validate_chat_template_kwargs
+    from vbl.models.adapter import render_prompt
+
+    seen = []
+
+    class FakeTokenizer:
+        chat_template = "stub"
+
+        def apply_chat_template(
+            self, messages, *, tokenize, add_generation_prompt, enable_thinking=True
+        ):
+            seen.append((messages, tokenize, add_generation_prompt, enable_thinking))
+            return "THINK" if enable_thinking else "NOTHINK"
+
+    tok = FakeTokenizer()
+    assert render_prompt(tok, "hi", use_chat_template=True, policy="native_default") == "THINK"
+    assert (
+        render_prompt(
+            tok,
+            "hi",
+            use_chat_template=True,
+            policy="native_default",
+            chat_template_kwargs={"enable_thinking": False},
+        )
+        == "NOTHINK"
+    )
+    assert seen[-1][3] is False
+
+    adapter = ModelAdapter.__new__(ModelAdapter)
+    adapter.tokenizer = tok
+    adapter.chat_template_kwargs = validate_chat_template_kwargs({"enable_thinking": False})
+    assert adapter.render("hi") == "NOTHINK"
+
+    with pytest.raises(ValueError, match="chat template rendering"):
+        render_prompt(
+            tok,
+            "raw",
+            use_chat_template=False,
+            policy="preformatted",
+            chat_template_kwargs={"enable_thinking": False},
+        )
+    for bad in (
+        ["enable_thinking"],
+        {"tokenize": True},
+        {"add_generation_prompt": False},
+        {"conversation": []},
+        {"": True},
+        {"enable_thinking": None},
+        {"enable_thinking": [True]},
+        {"temp": float("nan")},
+    ):
+        with pytest.raises(ValueError, match="chat_template_kwargs"):
+            validate_chat_template_kwargs(bad)

@@ -22,7 +22,11 @@ def describe(cfg, spec, smoke):
     """Render prompts from the local resources and verify the supervised question sets."""
     model = cfg["model"]
     files = model_files(Path(model["path"]))
-    adapter = ModelAdapter(model["path"], model["max_model_len"])
+    adapter = ModelAdapter(
+        model["path"],
+        model["max_model_len"],
+        chat_template_kwargs=model.get("chat_template_kwargs"),
+    )
     if model["max_model_len"] is None:
         model["max_model_len"] = adapter.context_window.effective_limit
     if not adapter.eos_ids:

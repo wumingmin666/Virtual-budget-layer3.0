@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -64,13 +65,18 @@ class TransformersBackend:
         resident_capacity: int = 32,
         kv_capacity_tokens: int | None = None,
         max_model_len: int | None = None,
+        chat_template_kwargs: Mapping[str, Any] | None = None,
     ):
         import torch
         from transformers import AutoModelForCausalLM
 
         self.torch = torch
         self.device = device
-        self.model_adapter = ModelAdapter(model, max_model_len)
+        self.model_adapter = (
+            ModelAdapter(model, max_model_len, chat_template_kwargs=chat_template_kwargs)
+            if chat_template_kwargs is not None
+            else ModelAdapter(model, max_model_len)
+        )
         self.model: Any = AutoModelForCausalLM.from_pretrained(
             model,
             dtype=getattr(torch, dtype),

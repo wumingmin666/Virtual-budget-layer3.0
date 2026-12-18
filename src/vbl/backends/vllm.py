@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -38,9 +39,14 @@ class VLLMBackend:
         resident_capacity: int = 32,
         max_model_len: int | None = None,
         gpu_memory_utilization: float = 0.45,
+        chat_template_kwargs: Mapping[str, Any] | None = None,
     ):
         self.model = model
-        self.model_adapter = ModelAdapter(model, max_model_len)
+        self.model_adapter = (
+            ModelAdapter(model, max_model_len, chat_template_kwargs=chat_template_kwargs)
+            if chat_template_kwargs is not None
+            else ModelAdapter(model, max_model_len)
+        )
         self.max_model_len = max_model_len
         self.gpu_memory_utilization = gpu_memory_utilization
         self.feature_candidate = observation_candidate(self.model_adapter.metadata.hidden_size)

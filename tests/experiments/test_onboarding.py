@@ -120,3 +120,39 @@ def test_v2_migration(tmp_path):
     old = resolve(tmp_path / "legacy")
     assert old["task"]["contract"] == "numeric_boxed@1"
     assert old["workflow"]["reasoning_hard_cap"] == 256
+
+
+def test_chat_template_kwargs_config_and_protocol():
+    from vbl_experiments.config import component_config, generation_protocol
+    from vbl_workflows import OutputProtocol
+
+    cfg = dict(schema_version=3, workflow=dict(reasoning_hard_cap=256))
+    backend = dict(max_model_len=2048)
+    valid = _runtime(
+        cfg,
+        dict(path="llm/M", dtype="bfloat16", chat_template_kwargs={"enable_thinking": False}),
+        backend,
+    )
+    assert valid["chat_template_kwargs"] == {"enable_thinking": False}
+    with pytest.raises(ValueError, match="chat_template_kwargs"):
+        _runtime(cfg, dict(chat_template_kwargs={"tokenize": True}), backend)
+
+    base = resolve(X / "main.json", inspection=True)
+    original_fp = generation_protocol(base)
+    with_empty = {**base, "model": {**base["model"], "chat_template_kwargs": {}}}
+    assert generation_protocol(with_empty) == original_fp
+
+    think = {**base, "model": {**base["model"], "chat_template_kwargs": {"enable_thinking": True}}}
+    nothink = {
+        **base,
+        "model": {**base["model"], "chat_template_kwargs": {"enable_thinking": False}},
+    }
+    assert generation_protocol(think) != original_fp
+    assert generation_protocol(think) != generation_protocol(nothink)
+
+    for name, expected in (("qwen3-8b", True), ("qwen3-8b-nothink", False)):
+        spec = component_config("models", name)
+        assert spec["path"] == "llm/Qwen3-8B"
+        assert spec["dtype"] == "bfloat16"
+        assert spec["chat_template_kwargs"] == {"enable_thinking": expected}
+        assert OutputProtocol.from_config(spec) == OutputProtocol("<think>", "</think>")

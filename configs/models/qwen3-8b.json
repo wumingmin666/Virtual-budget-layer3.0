@@ -1,0 +1,12 @@
+{
+  "path": "llm/Qwen3-8B",
+  "dtype": "bfloat16",
+  "output_protocol": {
+    "mode": "tagged",
+    "start": "<think>",
+    "end": "</think>"
+  },
+  "chat_template_kwargs": {
+    "enable_thinking": true
+  }
+}

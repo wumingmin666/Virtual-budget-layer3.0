@@ -1,4 +1,4 @@
-from .adapter import ModelAdapter
+from .adapter import ModelAdapter, validate_chat_template_kwargs
 from .context import ContextWindow, resolve_context_window
 from .features import LAST_HIDDEN, FeatureBatch, FeatureRequest, FeatureRequirement, FeatureSpec
 from .metadata import ModelMetadata, hidden_spec, text_config
@@ -14,6 +14,7 @@ __all__ = [
     "ModelMetadata",
     "hidden_spec",
     "text_config",
+    "validate_chat_template_kwargs",
     "GenerationRequest",
     "StructuredOutputConstraint",
     "ContextWindow",
