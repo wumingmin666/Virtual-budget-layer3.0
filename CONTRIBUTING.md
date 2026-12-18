@@ -26,6 +26,8 @@ uv run --no-sync ruff format --check src tests examples scripts adapters tools
 uv run --no-sync mypy src
 ```
 
+提交前按[测试分层规范](docs/guides/algorithm-development.md#测试分层规范)选择用例。每次推送和 PR 都会运行 L1 与 L2。涉及真实后端的改动还需在本地运行 L3。
+
 默认测试可在 CPU 上运行。修改 GPU 路径时，按[真实后端测试说明](docs/guides/backend.md#6-验证补丁版-vllm)补测，记录模型、版本和跳过项。涉及网站或发布时，按[本地发布演练](docs/guides/publishing.md)验证。
 
 ## 数据与公平对比

@@ -95,6 +95,9 @@ def fit_initial(tmp_path):
     """Run a prompt-based head on the train/selection subset with a tiny test encoder."""
     from importlib import import_module
 
+    pytest.importorskip("torch")
+    pytest.importorskip("safetensors")
+
     from vbl.models import LAST_HIDDEN
     from vbl_experiments.resources import roots
     from vbl_experiments.training.preparation import Preparation

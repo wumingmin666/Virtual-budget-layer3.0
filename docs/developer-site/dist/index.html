@@ -405,6 +405,9 @@ PYTHONPATH=src python3 -S examples/12_rescore.py "$RUN" \
               <p>学习型方法应核对<a href="#arch-sampling">共享原始轨迹</a>的来源摘要和题集身份。分别披露每题实际使用条数、截断上限、补答和特征提取成本。</p>
               <p>同一预算只约束上限。每个种子分别报告正确数与可评分数、推理实耗、未用、零推理题数、自然结束和补答成本。总耗时已包含观测、预测与求解时，不再重复相加。逐项核对 manifest.json 和每个单元的 completed.json。</p>
               <div class="command"><code>PYTHONPATH=src .venv/bin/python -m pytest -q tests/experiments/test_policy_contract.py</code><button class="plain" data-action="snippet" aria-label="复制契约测试"><i data-icon="copy"></i></button></div>
+              <h4 id="arch-testing">测试分层规范</h4>
+              <p>每次推送和 PR 都运行两层自动测试。L1 在 Python 3.10 和 3.12 上用 Fake 检查预算、调度和共享轨迹。L2 在 Python 3.12 上使用 CPU 版 PyTorch、NumPy 和 safetensors，用合成数据检查标签、训练和权重重载。</p>
+              <p>在测试或夹具导入训练模块前调用 <code>pytest.importorskip("torch")</code>。检查 L2 的跳过原因，确认训练用例实际执行。修改生成后端或正式实验前，还需在本地 GPU 上完成 L3，验证真实模型的状态对齐与预算边界。提交时分层报告结果。</p>
               <p>契约测试覆盖注册、文档、矩阵和直接导入等约束。还需人工检查读盘、调参和公共配置的变动。下一步可<a href="#arch-experiment-methods">预览八方法实验</a>。</p>
               <p class="path">docs/guides/first-policy.md · docs/guides/algorithm-development.md<br>src/vbl_policies/common/scheduling.py · tests/experiments/test_policy_contract.py</p>
             </article>

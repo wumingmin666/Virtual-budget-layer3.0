@@ -6,6 +6,7 @@ jobs:
   core:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.10', '3.12']
     steps:
@@ -24,3 +25,22 @@ jobs:
         run: uvx --python 3.12 --with 'setuptools<81' cffconvert@2.0.0 --validate
       - if: matrix.python-version == '3.12'
         run: python scripts/build_publication.py --output build/pages
+
+  extended:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --extra dev
+      - run: uv pip install --torch-backend cpu torch==2.13.0 numpy==2.5.5 safetensors==0.8.0
+      - name: Verify CPU training dependencies
+        run: |
+          uv run --no-sync python - <<'PY'
+          import numpy, safetensors.torch, torch
+          assert torch.version.cuda is None, torch.__version__
+          print(torch.__version__, numpy.__version__, safetensors.__version__)
+          PY
+      - run: uv run --no-sync python -m pytest -q -rs

@@ -125,6 +125,35 @@ with VBLRuntime(FakeBackend()) as rt:
 
 ## 5. 合入与发布检查
 
+### 测试分层规范
+
+每次推送或提交 PR 时，[GitHub Actions](../../.github/workflows/core.yml) 独立执行 L1 和 L2。两层运行同一套 pytest 用例，环境决定哪些测试可以执行。Pages 发布成功不能代替 CI 通过。
+
+| 层级 | 环境 | 新方法应验证的内容 |
+|---|---|---|
+| L1 基础 | Python 3.10 和 3.12，只有 dev 依赖 | 用 Fake 和合成数据检查预算守恒、调度边界、轨迹读写与方法契约。导入框架和免训练策略时不得依赖 PyTorch。 |
+| L2 扩展 | Python 3.12，dev 加 CPU 版 PyTorch、NumPy 和 safetensors | 用微型编码器和合成轨迹验证特征、标签、拟合、权重保存与重载。无需下载模型或数据集。 |
+| L3 集成 | 本地 GPU、真实权重和相应后端 | 改动模型接入、状态对齐或生成路径时，以及正式实验前，按[后端指南](backend.md#6-验证补丁版-vllm)验证位置、暂停续额和预算边界。 |
+
+在独立的 Python 3.12 环境中从仓库根目录复现前两层。以下命令适用于 Linux，使用临时环境以免更改现有 GPU 环境。
+
+```bash
+(
+  set -e
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  export UV_PROJECT_ENVIRONMENT="$work/venv"
+  uv sync --python 3.12 --locked --extra dev
+  uv run --no-sync python -m pytest -q -rs
+  uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" --torch-backend cpu torch==2.13.0 numpy==2.5.5 safetensors==0.8.0
+  uv run --no-sync python -m pytest -q -rs
+)
+```
+
+- 在最先使用可选依赖的测试函数或夹具中，先调用 `pytest.importorskip("torch")`，再导入依赖它的项目模块。需要读写权重时同样检查 `safetensors`。只有整个文件都依赖该包时才在模块级跳过。
+- L2 先检查训练依赖可以导入且 PyTorch 为 CPU 版。查看 `-rs` 输出，确认新增训练用例实际执行。不得用跳过掩盖断言失败或缺少项目模块。
+- PR 中分别报告各层的通过、跳过、失败数量和未运行原因。L3 记录模型、后端与关键参数，临时权重和采样产物放在仓库外。
+
 在仓库根目录运行。下列测试已纳入默认 pytest 发现范围。
 
 ```bash
