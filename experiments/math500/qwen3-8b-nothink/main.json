@@ -1,0 +1,14 @@
+{
+  "base": "base.json",
+  "methods": [
+    {
+      "policy": "fixed"
+    },
+    {
+      "policy": "round_robin",
+      "options": {
+        "quantum": 32
+      }
+    }
+  ]
+}

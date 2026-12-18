@@ -1,0 +1,6 @@
+{
+  "engine": "vllm",
+  "max_model_len": 8192,
+  "resident_capacity": 16,
+  "gpu_memory_utilization": 0.75
+}

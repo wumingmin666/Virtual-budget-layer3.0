@@ -32,7 +32,12 @@ def _runtime(cfg, resources, backend):
             raise ValueError("unsupported model field")
         if "chat_template_kwargs" in resources:
             validate_chat_template_kwargs(resources["chat_template_kwargs"])
-        if backend.keys() - {"resident_capacity", "gpu_memory_utilization", "max_model_len"}:
+        if backend.keys() - {
+            "engine",
+            "resident_capacity",
+            "gpu_memory_utilization",
+            "max_model_len",
+        }:
             raise ValueError("unsupported backend field")
         for component in (resources, backend):
             if "max_model_len" in component:
@@ -144,12 +149,16 @@ def resolve(path, paths=None, split="test", *, budgets=None, inspection=False):
         if not names:
             raise ValueError("empty method matrix")
     backend = cfg.pop("backend")
-    model = _runtime(
-        cfg, component_config("models", cfg["model"]), component_config("backends", backend)
-    )
-    model["backend"] = backend
+    backend_cfg = component_config("backends", backend)
+    engine = backend_cfg.pop("engine", backend)
+    if not isinstance(engine, str):
+        raise ValueError("unsupported experiment backend or dtype")
+    model = _runtime(cfg, component_config("models", cfg["model"]), backend_cfg)
+    model["backend"] = engine
+    if backend != engine:
+        model["backend_profile"] = backend
     model["path"] = str(child(paths["model_root"], model["path"]))
-    if backend not in {"fake", "vllm"} or model["dtype"] != "bfloat16":
+    if engine not in {"fake", "vllm"} or model["dtype"] != "bfloat16":
         raise ValueError("unsupported experiment backend or dtype")
     model.setdefault("output_protocol", {"mode": "plain"})
     OutputProtocol.from_config(model)

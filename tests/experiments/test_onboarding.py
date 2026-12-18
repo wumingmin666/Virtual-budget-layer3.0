@@ -156,3 +156,30 @@ def test_chat_template_kwargs_config_and_protocol():
         assert spec["dtype"] == "bfloat16"
         assert spec["chat_template_kwargs"] == {"enable_thinking": expected}
         assert OutputProtocol.from_config(spec) == OutputProtocol("<think>", "</think>")
+
+
+@pytest.mark.parametrize(
+    "name,thinking,context,cap,quantum",
+    [
+        ("qwen3-8b", True, 8192, 4096, 64),
+        ("qwen3-8b-nothink", False, 4096, 2048, 32),
+    ],
+)
+def test_math500_qwen3_baseline_profiles(name, thinking, context, cap, quantum):
+    path = ROOT / "experiments/math500" / name / "main.json"
+    with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
+        resolve(path)
+    cfg = resolve(path, budgets=[256])
+    assert tuple(m["policy"] for m in cfg["methods"]) == ("fixed", "round_robin")
+    assert cfg["methods"][1]["options"] == {"quantum": quantum}
+    assert cfg["model"]["backend"] == "vllm"
+    assert cfg["model"]["backend_profile"] == "vllm-8b"
+    assert cfg["model"]["gpu_memory_utilization"] == 0.75
+    assert cfg["model"]["resident_capacity"] == 16
+    assert cfg["model"]["max_model_len"] == context
+    assert cfg["model"]["chat_template_kwargs"] == {"enable_thinking": thinking}
+    assert cfg["workflow"]["reasoning_hard_cap"] == cap
+    assert cfg["workflow"]["finalization_mode"] == "prompt_only"
+    assert cfg["workflow"]["answer_budget"] == {"mode": "guaranteed", "max_tokens": 64}
+    assert cfg["task"]["contract"] == "math_boxed@1"
+    assert cfg["evaluation"]["method"] == "math_equivalence"
