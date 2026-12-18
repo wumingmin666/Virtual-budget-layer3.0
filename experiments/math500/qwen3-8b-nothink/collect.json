@@ -6,7 +6,7 @@
       "train": 6000,
       "validation": 700
     },
-    "samples_per_question": 20,
+    "samples_per_question": 8,
     "hard_cap": 2048,
     "seed": 1301,
     "engine": "vbl",

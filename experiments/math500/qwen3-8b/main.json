@@ -7,14 +7,14 @@
     {
       "policy": "round_robin",
       "options": {
-        "quantum": 64
+        "quantum": 128
       }
     },
     {
       "policy": "greedy_finish",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 64
+        "quantum": 128
       }
     },
     {
@@ -29,21 +29,21 @@
       "policy": "live_finish",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 64
+        "quantum": 128
       }
     },
     {
       "policy": "live_correct",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 64
+        "quantum": 128
       }
     },
     {
       "policy": "live_gain",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 64
+        "quantum": 128
       }
     }
   ]

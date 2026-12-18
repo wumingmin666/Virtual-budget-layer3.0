@@ -159,13 +159,13 @@ def test_chat_template_kwargs_config_and_protocol():
 
 
 @pytest.mark.parametrize(
-    "name,thinking,context,raw,pred,cap,interval",
+    "name,thinking,context,raw,pred,cap,interval,draws",
     [
-        ("qwen3-8b", True, 8192, 6144, 4096, 4096, 64),
-        ("qwen3-8b-nothink", False, 4096, 2048, 2048, 1536, 32),
+        ("qwen3-8b", True, 8192, 6144, 4096, 4096, 128, 6),
+        ("qwen3-8b-nothink", False, 4096, 2048, 2048, 1536, 64, 8),
     ],
 )
-def test_math500_qwen3_profiles(name, thinking, context, raw, pred, cap, interval):
+def test_math500_qwen3_profiles(name, thinking, context, raw, pred, cap, interval, draws):
     from vbl_experiments.config import component_config
     from vbl_policies.registry import LEARNED, METHODS
 
@@ -188,8 +188,14 @@ def test_math500_qwen3_profiles(name, thinking, context, raw, pred, cap, interva
     assert cfg["evaluation"]["method"] == "math_equivalence"
     source = resolve(x / "collect.json", split="collection")
     assert source["collection"]["hard_cap"] == raw
+    assert source["collection"]["samples_per_question"] == draws
     for method in LEARNED:
         t = resolve(x / "train" / f"{method}.json", split="training")
         spec = component_config("predictors/" + method, name + "-math500")
         assert t["trajectory_version"] == source["version"]
-        assert (spec["model"], spec["interval"], spec["data"]["hard_cap"]) == (name, interval, pred)
+        assert (
+            spec["model"],
+            spec["interval"],
+            spec["data"]["hard_cap"],
+            spec["data"]["draws_per_question"],
+        ) == (name, interval, pred, draws)

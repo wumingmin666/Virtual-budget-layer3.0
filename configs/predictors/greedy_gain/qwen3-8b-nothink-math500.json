@@ -2,10 +2,10 @@
   "method_id": "greedy_gain",
   "model": "qwen3-8b-nothink",
   "data": {
-    "draws_per_question": 20,
+    "draws_per_question": 8,
     "hard_cap": 2048
   },
-  "interval": 32,
+  "interval": 64,
   "feature": "post_norm_last_valid_bf16_v1",
   "network": {
     "hidden_dim": 128,
