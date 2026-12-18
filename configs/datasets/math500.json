@@ -1,0 +1,16 @@
+{
+  "format": "jsonl",
+  "root": "math500/processed/v1",
+  "manifest": "math500/v1.manifest.json",
+  "version": "v1",
+  "dataset_id": "HuggingFaceH4/MATH-500-v1",
+  "training_id": "hendrycks-math-train-v1",
+  "fields": {
+    "id_field": "problem_id",
+    "input_fields": {
+      "question": "question"
+    },
+    "answer_field": "gold_answer",
+    "solution_field": "solution"
+  }
+}
