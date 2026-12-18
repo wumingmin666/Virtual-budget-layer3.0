@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 
-from vbl_evaluation import NumericScorer
+from vbl_evaluation import build_scorer
 from vbl_tasks import TaskInput
 from vbl_workflows.model_io import ModelIO, OutputProtocol
 
@@ -16,7 +16,7 @@ class OfflineAnswers:
         self.meta = meta
         self.task = make_task(cfg)
         self.io = ModelIO(adapter, (), OutputProtocol.from_config(cfg.get("model", {})))
-        self.scorer = NumericScorer(**cfg["evaluation"])
+        self.scorer = build_scorer(cfg["evaluation"])
         self.inputs: dict[str, TaskInput] = {}
         self._gold = {}
         held = set(meta["partition"]["replay"])

@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from vbl_evaluation import Evaluator, NumericScorer
+from vbl_evaluation import Evaluator, build_scorer
 
 from .config import resolve
 from .dataset import load_data
@@ -30,9 +30,7 @@ def main():
     if metadata.get("limit"):
         cfg["limit"] = metadata["limit"]
     _, refs = load_data(cfg)
-    evaluator = Evaluator(
-        NumericScorer(**(read(args.scorer) if args.scorer else cfg["evaluation"]))
-    )
+    evaluator = Evaluator(build_scorer(read(args.scorer) if args.scorer else cfg["evaluation"]))
     report = evaluator.evaluate_run(args.cell, refs)
     if report.counts["scorable"] != len(refs) or report.extra_references:
         raise ValueError("incomplete evaluation")

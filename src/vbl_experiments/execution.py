@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import time
 
-from vbl_evaluation import Evaluator, NumericScorer
+from vbl_evaluation import Evaluator, build_scorer
 from vbl_tasks import (
     FinalizationSpec,
+    MathAnswerContract,
     MathPromptBuilder,
+    MathTask,
     NumericAnswerContract,
     NumericTask,
 )
@@ -72,7 +74,7 @@ def run_cell(runtime, adapter, task, batches, refs, manifest, out, rate, seed, f
                 flush=True,
             )
     generated = time.perf_counter()
-    report = Evaluator(NumericScorer(**cfg["evaluation"])).evaluate_run(path, refs)
+    report = Evaluator(build_scorer(cfg["evaluation"])).evaluate_run(path, refs)
     if report.counts["scorable"] != len(refs) or report.extra_references:
         raise RuntimeError("incomplete score coverage")
     report.save(path / "evaluation")
@@ -100,8 +102,8 @@ def run_cell(runtime, adapter, task, batches, refs, manifest, out, rate, seed, f
 
 def make_task(cfg):
     tc = cfg["task"]
-    return NumericTask(
-        MathPromptBuilder(tc["template"], tc["policy"], tc.get("system_prompt")),
-        NumericAnswerContract(tc["contract"]),
-        FinalizationSpec(tc["instruction"]),
-    )
+    builder = MathPromptBuilder(tc["template"], tc["policy"], tc.get("system_prompt"))
+    finalization = FinalizationSpec(tc["instruction"])
+    if tc["contract"].startswith("math_"):
+        return MathTask(builder, MathAnswerContract(tc["contract"]), finalization)
+    return NumericTask(builder, NumericAnswerContract(tc["contract"]), finalization)

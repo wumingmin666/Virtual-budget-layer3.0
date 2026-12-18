@@ -1,5 +1,5 @@
 from vbl.models import validate_chat_template_kwargs
-from vbl_evaluation import NumericScorer
+from vbl_evaluation import build_scorer
 from vbl_policies.registry import METHODS
 from vbl_workflows import AnswerBudget, OutputProtocol, Sampling
 
@@ -176,7 +176,7 @@ def resolve(path, paths=None, split="test", *, budgets=None, inspection=False):
         Sampling(**flow["reasoning_sampling"])
         Sampling(**flow["answer_sampling"])
         AnswerBudget(**flow["answer_budget"])
-        NumericScorer(**cfg["evaluation"])
+        build_scorer(cfg["evaluation"])
         return cfg
     if budgets is not None:
         cfg["reasoning_budgets_per_query"] = budgets
@@ -195,7 +195,7 @@ def resolve(path, paths=None, split="test", *, budgets=None, inspection=False):
         Sampling(seed=seed, **flow["reasoning_sampling"])
     Sampling(**flow["answer_sampling"])
     AnswerBudget(**flow["answer_budget"])
-    NumericScorer(**cfg["evaluation"])
+    build_scorer(cfg["evaluation"])
     return cfg
 
 
