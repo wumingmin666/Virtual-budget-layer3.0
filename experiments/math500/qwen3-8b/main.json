@@ -43,7 +43,7 @@
       "policy": "live_gain",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 128
+        "quantum": 256
       }
     }
   ]

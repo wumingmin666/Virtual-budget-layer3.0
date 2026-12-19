@@ -159,13 +159,15 @@ def test_chat_template_kwargs_config_and_protocol():
 
 
 @pytest.mark.parametrize(
-    "name,thinking,context,raw,pred,cap,interval,draws",
+    "name,thinking,context,raw,pred,cap,interval,draws,gain_interval,gain_draws",
     [
-        ("qwen3-8b", True, 8192, 6144, 4096, 4096, 128, 6),
-        ("qwen3-8b-nothink", False, 4096, 2048, 2048, 1536, 64, 8),
+        ("qwen3-8b", True, 8192, 6144, 4096, 4096, 128, 6, 256, 3),
+        ("qwen3-8b-nothink", False, 4096, 2048, 2048, 1536, 64, 8, 128, 4),
     ],
 )
-def test_math500_qwen3_profiles(name, thinking, context, raw, pred, cap, interval, draws):
+def test_math500_qwen3_profiles(
+    name, thinking, context, raw, pred, cap, interval, draws, gain_interval, gain_draws
+):
     from vbl_experiments.config import component_config
     from vbl_policies.registry import LEARNED, METHODS
 
@@ -174,7 +176,9 @@ def test_math500_qwen3_profiles(name, thinking, context, raw, pred, cap, interva
         resolve(x / "main.json")
     cfg = resolve(x / "main.json", budgets=[256])
     assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
-    assert cfg["methods"][1]["options"] == {"quantum": interval}
+    by_policy = {m["policy"]: m for m in cfg["methods"]}
+    assert by_policy["round_robin"]["options"] == {"quantum": interval}
+    assert by_policy["live_gain"]["options"] == {"quantum": gain_interval}
     assert cfg["model"]["backend"] == "vllm"
     assert cfg["model"]["backend_profile"] == "vllm-8b"
     assert cfg["model"]["gpu_memory_utilization"] == 0.75
@@ -193,9 +197,11 @@ def test_math500_qwen3_profiles(name, thinking, context, raw, pred, cap, interva
         t = resolve(x / "train" / f"{method}.json", split="training")
         spec = component_config("predictors/" + method, name + "-math500")
         assert t["trajectory_version"] == source["version"]
+        exp_interval = gain_interval if method in ("greedy_gain", "live_gain") else interval
+        exp_draws = gain_draws if method in ("greedy_gain", "live_gain") else draws
         assert (
             spec["model"],
             spec["interval"],
             spec["data"]["hard_cap"],
             spec["data"]["draws_per_question"],
-        ) == (name, interval, pred, draws)
+        ) == (name, exp_interval, pred, exp_draws)
