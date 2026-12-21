@@ -88,18 +88,19 @@ QuerySnapshot 提供 `remaining`、`in_flight`、`consumed`、`hard_cap`、`life
 - `PolicyBatch(members, budget, context_limit)` 传入按注册顺序的成员、推理池总额和上下文上限。`Member` 提供 `sample_id`、`query_id`、`hard_cap`、`prompt_ids`、`dataset_id` 和 `split`。
 - `PreparedPolicy(policy, method_id, allocations=None, track_prefixes=False, ...)` 包含本批决策器与装配统计。若提供 `allocations`，须按内部 Query ID 覆盖整个批次。`None` 表示注册前没有预定配额。可能是逐轮调度，也可能通过 `DeferredFixed` 在注册后一次确定。`track_prefixes=True` 时由 Runner 随已提交的 Token 增量维护前缀。
 
-## 数值任务与数据
+## 数学与数值任务与数据
 
-使用代码见 [Task 与 Workflow 指南](../guides/task-workflow.md)。下表中的类从对应包的顶层导入。
+使用代码见 [Task 与 Workflow 指南](../guides/task-workflow.md) 与 [MATH-500 实验手册](../guides/math500.md)。下表中的类从对应包的顶层导入。
 
 | 包 | 接口 | 返回或限制 |
 |---|---|---|
 | `vbl_datasets` | `GSM8KAdapter(path, *, dataset_id=None, split="test")` | 可迭代的 `Sample`，支持预处理和原始 GSM8K |
-| `vbl_datasets` | `JsonlAdapter(path, *, dataset_id=None, split="test", id_field="id", input_fields=None, answer_field="solution", solution_field=None)` | 默认把 `problem` 映射到 `question`。两个适配器均可调用 `iter_batches(batch_size)` 得到 `Batch.inputs` 和 `Batch.references` |
+| `vbl_datasets` | `JsonlAdapter(path, *, dataset_id=None, split="test", id_field="id", input_fields=None, answer_field="solution", solution_field=None)` | 默认把 `problem` 映射到 `question`，用于 MATH-500 与自定义 JSONL。两个适配器均可调用 `iter_batches(batch_size)` 得到 `Batch.inputs` 和 `Batch.references` |
 | `vbl_tasks` | `TaskInput(sample_id, inputs, dataset_id="local", split="test")` | 只读文本输入。`key` 是 `SampleKey(dataset_id, split, sample_id)` |
 | `vbl_datasets` | `Reference(key, answer, solution=None)` | 单条参考值和可选解题文本。样本无标签时不提供 Reference |
-| `vbl_tasks` | `NumericTask.boxed()`、`NumericTask.hash_numeric()` | `build_prompt(item)` 返回 `Prompt`。自定义时组合 `MathPromptBuilder`、`NumericAnswerContract` 和 `FinalizationSpec` |
-| `vbl_tasks` | `contract.resolve_reasoning(text)`、`contract.resolve_final(text)` | `AnswerResolution` 提供 valid、status、raw、extraction、canonical、rendered。数字字符串最多 1000 字符，单个十进制数的调整指数绝对值最多 1000 |
+| `vbl_tasks` | `NumericTask.boxed()`、`NumericTask.hash_numeric()`、`NumericTask.final_answer()` | `build_prompt(item)` 返回 `Prompt`。自定义时组合 `MathPromptBuilder`、`NumericAnswerContract` 和 `FinalizationSpec` |
+| `vbl_tasks` | `MathTask.boxed()`、`MathAnswerContract` | 纯标准库数学表达式任务（协议 `math_boxed@1`），支持嵌套 `\boxed{...}` 提取与 LaTeX 规范化（`normalize_math_answer` / `canonical_math_text`），适用于 MATH-500 |
+| `vbl_tasks` | `contract.resolve_reasoning(text)`、`contract.resolve_final(text)` | `AnswerResolution` 提供 valid、status、raw、extraction、canonical、rendered。数值契约限制数字字符串最多 1000 字符、十进制调整指数绝对值最多 1000 |
 
 ## 工作流
 
@@ -124,7 +125,7 @@ QuerySnapshot 提供 `remaining`、`in_flight`、`consumed`、`hard_cap`、`life
 ## 归档与评分
 
 - `vbl_workflows.RunWriter(directory, metadata=...)` 在上下文内逐批 `append(result)`。使用新目录和一致的配置、数据版本与 split，退出时写入汇总。自定义 metadata 只放可序列化的非标签信息。
-- `vbl_evaluation.Evaluator(scorer=None)` 默认使用 `NumericScorer(relative_tolerance=1e-4, absolute_tolerance=1e-8, strict=False)`。`evaluate(predictions, references, total_budget=...)` 可选传入总额计算利用率。`evaluate_run(directory, references)` 读取归档中的总额与预测。
+- `vbl_evaluation.Evaluator(scorer=None)` 默认使用 `NumericScorer(relative_tolerance=1e-4, absolute_tolerance=1e-8, strict=False)`。数学符号任务使用 `MathScorer(relative_tolerance=1e-4, absolute_tolerance=1e-8, timeout_seconds=5, float_rounding=6)`（两阶段等价判定：规范化精确匹配 + `math_verify` / `sympy` 符号等价校验），实验配置层通过 `build_scorer(config)` 按 `method`（`numeric_tolerance` 或 `math_equivalence`）统一分派。`evaluate(predictions, references, total_budget=...)` 可选传入总额计算利用率。`evaluate_run(directory, references)` 读取归档中的总额与预测。
 - `EvaluationReport` 包含 `scores`、`accuracy`、`metrics`、`ratios`、`counts`、`extra_references`。`save(new_directory)` 保存逐条评分和汇总。缺标签与坏标签分别计数，零分母返回 `None`。
 
 ## 错误处理

@@ -40,7 +40,7 @@ export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1
 
 脚本打印模型路径、架构、隐藏层宽度、词表大小、实际 EOS 集合、上下文限制和首条渲染后的输入。生成后打印后端特征与恢复能力。使用没有敏感内容的样例。两套本地权重的架构都是 Qwen2ForCausalLM，但第二个模型的模板会加入 `<think>`。生成请求不得复用另一模型的 Token IDs。
 
-ModelAdapter 读取本地 tokenizer、模型配置和 generation_config。`render(text)` 默认使用原生 Chat Template，`policy="explicit"` 同时传入 system_prompt，`policy="none"` 发送空 system 消息，`policy="preformatted"` 直接使用预格式化文本。无模板时选择预格式化输入。空 system 消息是否受支持取决于模型模板。
+ModelAdapter 读取本地 tokenizer、模型配置和 generation_config。`render(text)` 默认使用原生 Chat Template，`policy="explicit"` 同时传入 system_prompt，`policy="none"` 发送空 system 消息，`policy="preformatted"` 直接使用预格式化文本；还可通过 `chat_template_kwargs` 透传模型模板参数（如 Qwen3 的 `{"enable_thinking": false}`，拒绝覆盖 `tokenize`/`add_generation_prompt` 等保留键）。无模板时选择预格式化输入。空 system 消息是否受支持取决于模型模板。
 
 自动上下文上限取模型和 Tokenizer 有效声明的较小者，忽略异常超大哨兵值。显式限制不得超过该上限。输入长度加 hard_cap 超限会报错，不自动截断。模板、EOS 和 Tokenizer 的改变会影响相同预算能表达的内容，跨模型比较时应保存这些配置。
 

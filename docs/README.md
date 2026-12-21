@@ -7,7 +7,7 @@
 | 理解模型配置与复用规则 | [模型接入与实验配置完善](architecture/model-onboarding.md) |
 | 添加模型、配置上限并验证八种方法 | [接入本地模型](guides/add-model.md) |
 | 检查模型与隐藏状态能力 | [模型兼容性与验收](guides/model-compatibility.md) |
-| 准备原始数据 | [重建 GSM8K](guides/gsm8k.md) |
+| 准备原始数据与正式实验手册 | [重建 GSM8K](guides/gsm8k.md) · [MATH-500 (Qwen3-8B) 正式实验手册](guides/math500.md) |
 | 贡献代码与引用 | [贡献指南](../CONTRIBUTING.md) · [引用信息](../CITATION.cff) |
 | 验证网站和发布包 | [GitHub Pages 与 Releases](guides/publishing.md) |
 | 第一次写策略 | [从零开发一个VBL预算分配算法](guides/first-policy.md) |

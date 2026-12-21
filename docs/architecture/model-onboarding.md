@@ -33,10 +33,11 @@
 
 ```text
 configs/
-  models/<model>.json                      权重相对路径、dtype、输出协议、可选运行上限
-  backends/vllm.json                       引擎默认值、显存利用率、驻留容量
-  tasks/numeric_final.json                       方案 E 的提示、协议、补答指令
-  workflows/reasoning.json                 公共采样及补答行为
+  models/<model>.json                      权重相对路径、dtype、输出协议、可选 chat_template_kwargs 与运行上限
+  backends/<profile>.json                  后端配置（如 vllm.json、vllm-8b.json），可选 engine 字段指定底层引擎
+  tasks/<task>.json                        任务提示、答案协议与补答指令（如 numeric_final.json、math_boxed.json）
+  workflows/<workflow>.json                公共采样及补答行为（如 reasoning.json、math_reasoning.json）
+  evaluation/<eval>.json                   评分协议（如 numeric.json、math.json）
   predictors/<method>/<model>.json         私有训练参数、训练范围和预测间隔
   policies/<method>.json                   方法默认参数
 experiments/<dataset>/<model>/
@@ -67,8 +68,8 @@ experiments/<dataset>/<model>/
 
 ### 3.3 新模型接入顺序
 
-1. 将本地权重置于模型根目录，增加模型描述。选择 plain 或 tagged，后者显式给出开始与结束标记。检查模板是否预先打开思考区。新协议通过 ModelIO 扩展。
-2. 为数据集和模型增加公共配置、采集配置和所需方法配置。先用免训练方法验证生成、EOS、补答与计费。
+1. 将本地权重置于模型根目录，增加模型描述。选择 plain 或 tagged，后者显式给出开始与结束标记。若模板支持额外渲染开关（如 Qwen3 的 `enable_thinking`），在模型描述中声明 `chat_template_kwargs`（拒绝 `tokenize`、`add_generation_prompt`、`conversation` 等保留键，且自动计入生成协议与轨迹指纹）。检查模板是否预先打开思考区。新协议通过 ModelIO 扩展。
+2. 为数据集和模型增加公共配置、采集配置和所需方法配置。需要针对大尺寸模型调整显存比例与驻留槽位时，可新增带 `"engine": "vllm"` 的独立后端 profile（如 [vllm-8b.json](../../configs/backends/vllm-8b.json)）而不影响既有配置。先用免训练方法验证生成、EOS、补答与计费。
 3. 使用训练来源样本探测长度、有效率和收益，确定各上限。预检最长实际模板输入、补答预留、容量及特征需求。静态检查只能确认候选能力。
 4. 启动 Worker 后验证真实观测与恢复。对相同前缀比较在线和离线表征，覆盖初始位置、续额边界、最后已提交位置及取消。缺少能力时只拒绝依赖该能力的路径，并给出原因。
 5. 采集独立原始库，按方法准备数据并试训。核验另一份同宽模型的权重被拒绝，确认不越过模型边界复用缓存。完成开发集试跑后才进入用户自行配置的正式实验。
