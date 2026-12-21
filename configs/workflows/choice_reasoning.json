@@ -1,0 +1,16 @@
+{
+  "reasoning_hard_cap": 512,
+  "reasoning_sampling": "reasoning",
+  "answer_budget": {
+    "mode": "guaranteed",
+    "max_tokens": 4
+  },
+  "finalization_mode": "constrained",
+  "answer_sampling": {
+    "temperature": 0,
+    "top_p": 1.0,
+    "seed": 0,
+    "ignore_eos": false
+  },
+  "finalize_on_policy_finish": true
+}

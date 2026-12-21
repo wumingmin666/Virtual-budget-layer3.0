@@ -10,7 +10,13 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Literal, Protocol
 
-from vbl_tasks import AnswerResolution, canonical_math_text, normalize_math_answer, numeric_value
+from vbl_tasks import (
+    AnswerResolution,
+    canonical_math_text,
+    normalize_choice_answer,
+    normalize_math_answer,
+    numeric_value,
+)
 
 _LEADING_DOT = re.compile(r"^([-+]?)\.([0-9]+)$")
 _MIXED_FRAC = re.compile(r"^([-+]?[0-9]+)\s*\\frac\s*\{([0-9]+)\}\s*\{([0-9]+)\}$")
@@ -254,6 +260,51 @@ class MathScorer:
         return self._verify_sympy(gold, pred)
 
 
+@dataclass(frozen=True)
+class ChoiceScorer:
+    """Exact option-letter scorer for multiple-choice tasks (e.g. CommonsenseQA)."""
+
+    choices: tuple[str, ...] = ("A", "B", "C", "D", "E")
+
+    def __post_init__(self) -> None:
+        if isinstance(self.choices, list):
+            object.__setattr__(self, "choices", tuple(self.choices))
+        if (
+            not isinstance(self.choices, tuple)
+            or not self.choices
+            or any(not isinstance(c, str) or len(c.strip()) != 1 for c in self.choices)
+        ):
+            raise ValueError("nonempty single-character choices required")
+        normalized = tuple(c.strip().upper() for c in self.choices)
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("duplicate choice labels")
+        object.__setattr__(self, "choices", normalized)
+
+    def configuration(self) -> dict[str, object]:
+        return {
+            "method": "choice_exact",
+            "choices": list(self.choices),
+        }
+
+    def can_score_reference(self, reference: str | None) -> bool:
+        return (
+            reference is not None and normalize_choice_answer(reference, self.choices) is not None
+        )
+
+    def score(self, answer: AnswerResolution, reference: str | None) -> Judgment:
+        if reference is None:
+            return Judgment(None, "missing_reference")
+        gold = normalize_choice_answer(reference, self.choices)
+        if gold is None:
+            return Judgment(None, "invalid_reference")
+        if not answer.valid or answer.canonical is None:
+            return Judgment(False, "invalid_prediction")
+        pred = normalize_choice_answer(answer.canonical, self.choices)
+        if pred is None:
+            return Judgment(False, "invalid_prediction")
+        return Judgment(pred == gold)
+
+
 def build_scorer(config: Mapping[str, Any]) -> Scorer:
     """Construct a Scorer from an evaluation component JSON dictionary."""
     if not isinstance(config, Mapping):
@@ -268,4 +319,6 @@ def build_scorer(config: Mapping[str, Any]) -> Scorer:
         from .code_scorer import CodeExecutionScorer
 
         return CodeExecutionScorer(**params)
+    if method == "choice_exact":
+        return ChoiceScorer(**params)
     raise ValueError(f"unsupported evaluation method: {method!r}")

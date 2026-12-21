@@ -1,0 +1,61 @@
+{
+  "version": "v1",
+  "source": {
+    "dataset": "tau/commonsense_qa",
+    "counts": {
+      "train": 9741,
+      "validation": 1221
+    },
+    "columns": [
+      "id",
+      "question",
+      "question_concept",
+      "choices",
+      "answerKey"
+    ]
+  },
+  "split_seed": 42,
+  "cleaning": {
+    "clean_pool": 9741,
+    "dropped_invalid": 0,
+    "dropped_test_overlap": 0,
+    "dropped_internal_duplicate": 0
+  },
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "samples": 6000,
+      "sha256": "10b07ce920f6f4860e4f7ea2a71c286d877f5e510f528de14f2388ee1d87d600"
+    },
+    "validation": {
+      "file": "validation.jsonl",
+      "samples": 700,
+      "sha256": "52f90a73fb9653aed7cdf582518da3e418f9b3a19556b1d8f15e6f404210572b"
+    },
+    "calibration": {
+      "file": "calibration.jsonl",
+      "samples": 2977,
+      "sha256": "4315d4c489d6442eab7b97f5779293873fa81cfd02af23a9367262bf293c0610",
+      "offset": 64,
+      "source_samples": 3041
+    },
+    "test": {
+      "file": "test.jsonl",
+      "samples": 1221,
+      "sha256": "e674154e2b885bf924067fc91083a865309eaa3d454713461e82ec6427158e20"
+    },
+    "development": {
+      "file": "calibration.jsonl",
+      "samples": 64,
+      "sha256": "4315d4c489d6442eab7b97f5779293873fa81cfd02af23a9367262bf293c0610",
+      "source_samples": 3041
+    }
+  },
+  "training_identity": {
+    "train_count": 6000,
+    "validation_count": 700,
+    "dataset_sha256": "6b6cc029cc59a44d62357ef63c9b01d62f507c0da0ba7151d698619af28a8e6f",
+    "validation_sha256": "9f16ead8d0fdaa1235f3481d82c8edabfda464a79ed46febf205be05a1932873",
+    "partition_sha256": "a12203af51fa58dd64430bb6be0fdf97fd9ea5cc6fe0070c62a4ff0274c2ff43"
+  }
+}
