@@ -103,7 +103,7 @@ cfg="$x/main.json"
 - `scripts/evaluate.py` 的 `--cell` 选择一个方法、预算和种子。重评分要求原始分区摘要匹配，`--scorer` 可另选评分 JSON。保存到新目录，原有评分保持不变。此步骤不加载生成模型。
 - 运行时不加载训练包或 `tools/`。通过 Python 直接装配初始预测方法、LiveCorrect 或 LiveGain 时，传入 `model_sha256=fingerprint(model_files(model_dir))`，调用方须保证使用该模型和匹配的模板、采样及任务协议。
 
-配置继承为单层顶级字段覆盖。`base.json` 指定任务、工作流、数据集、模型、采样和运行上限。`methods` 按 ID 引用 `configs/policies/`。例如 `{"policy":"greedy_finish","predictor_version":"final-1","options":{"capacity":8}}` 只覆盖策略槽位，后端驻留上限保持原值。更换预算不需要重复训练同一份 Predictor。当前统一矩阵支持数值任务、保证补答、Fake 验收和 BF16 vLLM 正式运行。Transformers 仍可通过基础 API 和示例 06 使用。
+配置继承为单层顶级字段覆盖。`base.json` 指定任务、工作流、数据集、模型、后端 profile、采样和运行上限。`methods` 按 ID 引用 `configs/policies/`。例如 `{"policy":"greedy_finish","predictor_version":"final-1","options":{"capacity":8}}` 只覆盖策略槽位，后端驻留上限保持原值。更换预算不需要重复训练同一份 Predictor。当前统一矩阵通过配置驱动支持数值任务（`numeric_*` + `NumericScorer`）和通用数学符号任务（`math_boxed@1` + `MathScorer`，见 [MATH-500 手册](math500.md)），支持保证补答、Fake 验收和 BF16 vLLM 正式运行。Transformers 仍可通过基础 API 和示例 06 使用。
 
 `--check` 校验实验配置、资源与协议，不启动 GPU Worker。GreedyFinish、KnapsackFinish、GreedyGain、LiveFinish、LiveCorrect 和 LiveGain 需要[补丁版 vLLM V1](backend.md#5-在同一请求上读取隐藏状态)，前三种只取初始状态，三种 Live 方法还读取已变化的边界。
 

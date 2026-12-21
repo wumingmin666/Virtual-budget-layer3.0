@@ -76,10 +76,12 @@ result = workflow.combine(first, answers)
 | 文件 | 控制内容 |
 |---|---|
 | [GSM8K 配置](../../configs/datasets/gsm8k-demo.json) | 本地预处理行和原始行的映射、split、数据版本 |
+| [MATH-500 配置](../../configs/datasets/math500.json) | MATH-500（`v1`）五分区映射与 SHA-256 清单 |
 | [自定义数据配置](../../configs/datasets/custom.json) | JSONL 字段名到统一输入、标签的映射 |
-| [数值任务配置](../../configs/tasks/numeric.json) | Prompt 模板、系统消息策略、自然答案格式和补答指令 |
-| [工作流配置](../../configs/workflows/fixed.json) | 批大小、每题预算、硬上限、补答模式、两阶段采样 |
-| [评分配置](../../configs/evaluation/numeric.json) | 数值容差、严格比较开关 |
+| [数值任务配置](../../configs/tasks/numeric.json) / [numeric_final](../../configs/tasks/numeric_final.json) | 数值题 Prompt 模板、系统消息策略、自然答案格式和补答指令 |
+| [数学符号任务配置](../../configs/tasks/math_boxed.json) | MATH-500 `\boxed{...}` 提示与 `math_boxed@1` 契约 |
+| [工作流配置](../../configs/workflows/fixed.json) / [math_reasoning](../../configs/workflows/math_reasoning.json) | 批大小、每题预算、硬上限、补答模式、两阶段采样 |
+| [评分配置](../../configs/evaluation/numeric.json) / [math](../../configs/evaluation/math.json) | 数值容差评分或 `math_equivalence`（`math_verify` + `sympy`）符号等价评分 |
 
 ```bash
 PYTHONPATH=src python3 examples/10_numeric_workflow.py \
@@ -175,6 +177,7 @@ PYTHONPATH=src python3 -S examples/12_rescore.py results/vllm-five \
 
 默认相对容差为 `1e-4`，绝对容差为 `1e-8`。严格模式比较规范化分数，`50%` 与 `1/2` 仍相等。有标签但未作答计错，缺失或损坏的参考值单独统计。分母为零时返回 `null`。重复样本键、预测文件损坏、版本冲突和未完整结算的运行会拒绝评分。指标定义见[架构第 6 节](../architecture/task-workflow.md)。
 
-## 方案 E
+## 方案 E 与 MATH-500 数学符号任务
 
-实验选择任务组件 numeric_final 时，使用 Final Answer 标记和 numeric_final@1。解析只读取可见回答，接受明确末尾标记、等价方框、Hash、成对强调及有限单位，冲突或后续还有推理则拒绝。截断的裸数字需换行结束，闭合方框可独立完成。无效时沿用纯数值补答。归档重评使用已记录的规范答案，改变解析协议须重新解析原始输出并重新判定是否补答。原 numeric 组件保留 Boxed 语义。
+- **GSM8K 方案 E**：实验选择任务组件 `numeric_final` 时，使用 `Final Answer` 标记和 `numeric_final@1`。解析只读取可见回答，接受明确末尾标记、等价方框、Hash、成对强调及有限单位，冲突或后续还有推理则拒绝。截断的裸数字需换行结束，闭合方框可独立完成。无效时沿用纯数值补答。归档重评使用已记录的规范答案，改变解析协议须重新解析原始输出并重新判定是否补答。原 `numeric` 组件保留 Boxed 语义。
+- **MATH-500 数学符号任务**：实验选择 `tasks/math_boxed.json`（`math_boxed@1`）与 `evaluation/math.json`（`math_equivalence`）时，由纯标准库 `MathTask` / `MathAnswerContract` 提取与规范化最后一个完整 `\boxed{...}` 表达式，补答采用 64-token `prompt_only`（[math_reasoning.json](../../configs/workflows/math_reasoning.json)），离线与在线评分均经 `build_scorer` 统一调用 `MathScorer`（规范化精确匹配 + `math_verify` / `sympy` 符号校验）。完整流程见 [MATH-500 实验手册](math500.md)。

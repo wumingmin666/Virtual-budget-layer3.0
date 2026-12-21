@@ -1,6 +1,6 @@
 # Task 与 Workflow 架构设计
 
-**数值问答首版已实现。** [使用指南](../guides/task-workflow.md)提供可运行示例。[API 参考](../api/reference.md)列出参数和返回值。记录 CPU、GPU 和离线评分实测。
+**数值问答与数学符号解答均已实现。** [使用指南](../guides/task-workflow.md)与 [MATH-500 手册](../guides/math500.md)提供可运行示例与正式流程。[API 参考](../api/reference.md)列出参数和返回值。记录 CPU、GPU 和离线评分实测。
 
 本设计要让同一批题目能在固定任务、评分方法和总预算的条件下比较不同 Policy。第一次交付聚焦数值问答、单次强制作答和离线评分。更换数据格式、模型或评分容差时，只调整各自的适配器或配置。
 
@@ -43,9 +43,9 @@ flowchart TD
 | 模块 | 负责的工作 | 公开给调用方的主要对象 |
 |---|---|---|
 | `vbl_datasets` | 按行读取数据、映射字段、校验身份、分批、分离参考答案 | `GSM8KAdapter`、`JsonlAdapter`、`Sample`、`Reference` |
-| `vbl_tasks` | 定义输入、构造任务消息、声明补答指令、解析及规范化输出 | `TaskInput`、`NumericTask`、`PromptBuilder`、`FinalizationSpec`、`AnswerContract`、`AnswerResolution` |
+| `vbl_tasks` | 定义输入、构造任务消息、声明补答指令、解析及规范化输出 | `TaskInput`、`NumericTask`、`MathTask`、`PromptBuilder`、`FinalizationSpec`、`AnswerContract`、`AnswerResolution` |
 | `vbl_workflows` | 规划跨阶段预算、组装请求、驱动两个池、合并和保存结果 | `ReasoningWorkflow`、`BudgetPlanner`、`StageExecutor`、`Finalizer`、`WorkflowResult` |
-| `vbl_evaluation` | 按样本键匹配标签，统一评分，汇总指标及离线重评 | `Evaluator`、`NumericScorer`、`ScoreResult`、`EvaluationReport` |
+| `vbl_evaluation` | 按样本键匹配标签，统一评分，汇总指标及离线重评 | `Evaluator`、`NumericScorer`、`MathScorer`、`build_scorer`、`ScoreResult`、`EvaluationReport` |
 | 现有 `vbl.models` 与后端 | 编码、解码、上下文校验、执行支持的解码约束 | `ModelAdapter`、`GenerationRequest`、`StructuredOutputConstraint` |
 | 现有 `vbl_policies` 与 `vbl.control` | 依据池内观察分配额度，提交控制操作 | `FixedPolicy`、`Policy`、`Runner` |
 | 现有 `vbl` 核心 | 逐 Token 授权、结算、生命周期和事件 | `VBLRuntime`、`PoolSpec`、`QuerySpec`、`GenerationResult` |
@@ -91,6 +91,7 @@ flowchart TD
 | 规范化 | 用 `Decimal` 和 `Fraction` 处理整数、小数、科学计数、合法千分位、分数和百分数。自然格式另支持 LaTeX 分数。拒绝零分母及非有限数 |
 | 展示 | `0.5`、`50%`、`1/2` 的规范形式均为字符串 `1/2`，统一渲染为 `\boxed{1/2}` |
 | 兼容 | 需要复现历史输出时单独选择 `numeric_hash@1`。数据中的 `####` 参考答案标记不会自动切换模型输出协议 |
+| 数学符号任务 | `math_boxed@1`（`MathTask` / `MathAnswerContract`）保持纯标准库实现，按花括号深度提取最后一个完整 `\boxed{...}` 并做 LaTeX 规范化；补答采用 `prompt_only`（如 64 Token），评测层由 `MathScorer`（`math_equivalence`）执行规范化精确匹配与 `math_verify` / `sympy` 符号等价校验 |
 
 规范化函数由预测解析和数值评分共享。Contract 既不接收标准答案，也不决定何时开启补答。达到输出上限时仍按已生成的文本判断格式，保留结束原因，供分析数值可能被截短的情况。
 

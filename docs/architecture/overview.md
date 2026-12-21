@@ -23,13 +23,13 @@ flowchart TD
 | 边界 | 责任 | v0.3 的落点 |
 |---|---|---|
 | 数据集 | 将字段映射为 Sample，输入和标签分开 | `GSM8KAdapter`、`JsonlAdapter` |
-| 任务 | 将任务输入组织成消息，决定生成的目标 | `NumericTask`、`MathPromptBuilder` |
-| 模型 | 处理 Tokenizer、模板、特殊 Token 和上下文限制 | 通用 Model Adapter |
+| 任务 | 将任务输入组织成消息，决定生成的目标 | `NumericTask`、`MathTask`、`MathPromptBuilder` |
+| 模型 | 处理 Tokenizer、模板（含 `chat_template_kwargs`）、特殊 Token 和上下文限制 | 通用 Model Adapter |
 | Workflow | 创建请求、拆分多阶段总预算、选择策略 | `ReasoningWorkflow`、`BudgetPlanner`、`Finalizer` |
 | Policy | 根据只读观察决定发放、回收、暂停或终止 | [八种策略](../policies/README.md)、批次工厂和通用策略协议 |
 | 运行时 | 执行控制操作，约束每次输出，报告结果 | vbl |
 | 推理引擎 | 保存模型状态、执行计算和采样 | Fake、Transformers、打补丁的 vLLM |
-| 答案与评估 | 检测、规范化、独立评分 | `NumericAnswerContract`、`Evaluator`、`NumericScorer` |
+| 答案与评估 | 检测、规范化、独立评分 | `NumericAnswerContract`、`MathAnswerContract`、`Evaluator`、`NumericScorer`、`MathScorer` |
 
 ## 运行时的所有权
 
@@ -124,13 +124,14 @@ vbl-runtime-v03/
 │   ├── tasks/  sampling/  workflows/  evaluation/
 │   └── policies/  predictors/
 ├── experiments/                     # 研究方案，只存配置和说明
-│   └── gsm8k/qwen2.5-1.5b-instruct/
-│       ├── base.json                # 数据、模型、任务、采样和对照条件
-│       ├── collect.json             # 共用原始轨迹
-│       ├── main.json                # 八种方法对照
-│       ├── fake.json                # 仅用于开发
-│       └── train/<method>.json      # 六份私有训练入口
-├── scripts/                         # collect.py、train.py、run.py、evaluate.py
+│   ├── gsm8k/<model>/               # 如 qwen2.5-1.5b-instruct、deepseek-r1-distill-qwen-1.5b
+│   │   ├── base.json                # 数据、模型、任务、采样和对照条件
+│   │   ├── collect.json             # 共用原始轨迹
+│   │   ├── main.json                # 八种方法对照
+│   │   ├── fake.json                # 仅用于开发
+│   │   └── train/<method>.json      # 六份私有训练入口
+│   └── math500/<model>/             # 如 qwen3-8b-nothink、qwen3-8b（含 base/collect/main/train）
+├── scripts/                         # prepare_gsm8k.py、prepare_math500.py、collect.py、train.py、run.py、evaluate.py
 ├── tools/                           # 可选，正式执行链路不导入
 │   ├── analysis/                     # 通用汇总、统计、绘图
 │   ├── policies/greedy_finish/      # 校准、回放、调度诊断

@@ -53,10 +53,12 @@
 
 模型配置的 `output_protocol` 决定任务能看到哪些生成内容。缺省为 `{"mode":"plain"}`，直接解析普通文本。带思考区段的模型使用 `{"mode":"tagged","start":"<think>","end":"</think>"}`，起止标记可替换。两者均沿用任务定义的模板和 Answer Contract。
 
-| 实验配置 | 可见区域 | 本次本地权重解析出的 EOS |
-|---|---|---|
-| [Qwen2.5](../../configs/models/qwen2.5-1.5b-instruct.json) | 普通文本 | 151643、151645 |
-| [DeepSeek 蒸馏模型](../../configs/models/deepseek-r1-distill-qwen-1.5b.json) | 模板末尾已打开思考区段，关闭后才解析答案 | 151643 |
+| 实验配置 | 可见区域 | `chat_template_kwargs` | 本地权重解析出的 EOS |
+|---|---|---|---|
+| [Qwen2.5](../../configs/models/qwen2.5-1.5b-instruct.json) | 普通文本（`plain`） | 无 | 151643、151645 |
+| [DeepSeek 蒸馏模型](../../configs/models/deepseek-r1-distill-qwen-1.5b.json) | 模板末尾已打开 `<think>`，关闭后才解析答案 | 无 | 151643 |
+| [Qwen3-8B Non-thinking](../../configs/models/qwen3-8b-nothink.json) | `tagged`（模板注入 `<think>\n\n</think>\n\n`） | `{"enable_thinking": false}` | 151643、151645 |
+| [Qwen3-8B Thinking](../../configs/models/qwen3-8b.json) | `tagged`（识别 `<think>`…`</think>`） | `{"enable_thinking": true}` | 151643、151645 |
 
 标记模式同时识别模板末尾和生成内容中的起始标记。未关闭时状态为 `thinking`，补答在原始前缀后追加关闭标记和指令，按原规则计算上下文和输出预算。解析保留注册为特殊 Token 的标记，原始 ID 序列不变。普通模式不解释这些标记。
 
@@ -110,4 +112,4 @@ class MyFactory:
 
 **开发验证**　每模型 8 个方法各跑相同 3 题。临时平均额度 96，推理池 288，补答池 48，所有批次都未超支。核对补答输入保留已提交的前缀，思考段未关闭时不采信内部数字。两模型共 16 个单元的独立重评文件均与原评分逐字节一致。另对两套配置逐一预览主矩阵与单方法矩阵，并验证 Fake 工作流。开发者站点通过本地构建、导航与离线导出检查。
 
-**结论范围**　两个模型都使用 Qwen2 架构和 1536 维表征，覆盖同宽异权重及两种输出协议。其他架构和宽度仍需真实后端验收。本轮没有正式训练或测试集推理。短预算下多数题目使用了补答，无法从这些开发样本推断正式预算、自然答案有效率或策略排名。临时产物不纳入正式库。
+**结论范围**　上述 M0～M6 验收覆盖两个 Qwen2 架构（1536 维）模型。在此基础上，后续已完成 **`Qwen/Qwen3-8B`**（`Qwen3ForCausalLM`，4096 维 BF16，[vllm-8b.json](../../configs/backends/vllm-8b.json)）的 **12/12 L3 V1 隐藏状态对齐与恢复验收**（`--gpu-memory-utilization 0.75`）及 `qwen3-8b-nothink` 在 MATH-500 上的完整 72 单元 8 方法正式实验（含全量 8 方法独立离线逐字节复算校验，详见 [MATH-500 手册](math500.md)）。其他尚未实测的新架构和宽度仍须按本指南执行真实后端对齐验收。

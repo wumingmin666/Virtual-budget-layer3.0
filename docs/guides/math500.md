@@ -28,13 +28,13 @@
 | **推理后端** | 补丁版 vLLM 0.31.0 V1 单卡同步 eager，`gpu_memory_utilization = 0.75`，`resident_capacity = 16` | [vllm-8b.json](../../configs/backends/vllm-8b.json)（已通过 12/12 L3 V1 隐藏状态对齐与恢复验收） |
 | **推理采样** | `temperature = 0.7`，`top_p = 0.95`，`ignore_eos = false`；正式评测随机种子 `[0, 1, 2]` | [reasoning.json](../../configs/sampling/reasoning.json) |
 | **任务与补答** | 契约 `math_boxed@1`；补答 `guaranteed`、`max_tokens = 64`、`prompt_only`、贪心解码、`finalize_on_policy_finish = true` | [math_boxed.json](../../configs/tasks/math_boxed.json)、[math_reasoning.json](../../configs/workflows/math_reasoning.json) |
-| **评分协议** | `MathScorer(method="math_equivalence", symbolic_backend="math_verify")`（`math-verify==0.9.0`，超时 5s） | [math.json](../../configs/evaluation/math.json)；全部 500 题入分母，在线评分与 `scripts/evaluate.py` 离线重评一致 |
+| **评分协议** | `MathScorer(method="math_equivalence", symbolic_backend="math_verify")`（需在运行环境中额外安装 `math-verify==0.9.0`，超时 5s；未安装时自动回退至 `sympy`） | [math.json](../../configs/evaluation/math.json)；全部 500 题入分母，在线评分与 `scripts/evaluate.py` 离线重评逐字节一致 |
 
 ---
 
-## 3. 两套模式的冻结参数总表（方案 1）
+## 3. 两套模式的冻结参数总表（最终执行配置）
 
-依据 `train.jsonl` 前 32 道分层题（每题 2 次采样）的真实长度分布探测结果确定以下参数（两套模式均采用 32 格预测分辨率，且所有长度满足 `最长 Prompt(1687) + 上限 + 补答预留(86) ≤ max_model_len`）：
+依据 `train.jsonl` 前 32 道分层题（每题 2 次采样）的真实长度分布探测结果确定基础网格，并在 Gain 补答探测环节采用方案 2 压缩网格（`nothink` 4 抽样 × 128 步长、`thinking` 3 抽样 × 256 步长，兼顾精度与单卡训练耗时），所有长度满足 `最长 Prompt(1687) + 上限 + 补答预留(86) ≤ max_model_len`：
 
 | 参数 | `qwen3-8b-nothink`（Non-thinking，优先执行） | `qwen3-8b`（Thinking，第二轮执行） |
 |---|---|---|
@@ -64,25 +64,25 @@
 - 按[公平对比规范](algorithm-development.md)“禁止跨方法复用特征缓存”，`live_finish`、`live_correct`、`live_gain` 各自保存一份独立 `.bf16` 缓存（`× 3`）
 - 其余文件占用很小：3 个初始预测方法每题仅存 1 行向量（约 50 MiB/方法）；6 个训练好的预测头 `head.safetensors` 每个仅约 2 MiB。
 
-| 产物目录 | `qwen3-8b-nothink`（方案 1） | `qwen3-8b` Thinking（方案 1） | 正式推理是否必需 |
+| 产物目录 | `qwen3-8b-nothink`（实测） | `qwen3-8b` Thinking（预估） | 正式推理是否必需 |
 |---|---:|---:|---|
-| `artifacts/features/`（3 个 Live 方法 `.bf16`） | ~13.6 GiB（51.2k 轨迹 × 11.6 步 × 8 KiB × 3） | ~23.1 GiB（38.4k 轨迹 × 26.3 步 × 8 KiB × 3） | 否（仅训练/回放缓存） |
-| `artifacts/features/`（3 个初始方法 `.bf16`） | ~0.15 GiB | ~0.15 GiB | 否 |
-| `artifacts/trajectories/`（共享原始 JSONL） | ~0.5 GiB（53.6k 条） | ~2.0 GiB（40.2k 条） | 否（仅训练/重派生） |
-| `artifacts/derived/`（补答探测与标签缓存） | ~1.0 GiB | ~1.8 GiB | 否 |
-| `artifacts/predictors/`（6 个发布预测头） | ~0.02 GiB | ~0.02 GiB | **是** |
-| `results/experiments/`（72 单元正式结果） | ~1.0 GiB | ~1.5 GiB | **是** |
-| **合计** | **~16–20 GiB** | **~28–32 GiB** | 两套合计约 **45–52 GiB**（数据盘剩余 9.1 TB，占比 < 0.6%） |
+| `artifacts/features/`（3 个 Live 方法 `.bf16`） | **11.5 GiB**（`live_finish` 5.1G + `live_correct` 5.1G + `live_gain` 1.3G） | ~19–22 GiB | 否（仅训练/回放缓存） |
+| `artifacts/features/`（3 个初始方法 `.bf16`） | **0.15 GiB**（各 51 MiB） | ~0.15 GiB | 否 |
+| `artifacts/trajectories/`（共享原始 JSONL） | **0.33 GiB**（53,600 条） | ~1.5–2.0 GiB（40,200 条） | 否（仅训练/重派生） |
+| `artifacts/derived/`（补答探测与标签缓存） | **0.05 GiB** | ~0.1 GiB | 否 |
+| `artifacts/predictors/`（6 个发布预测头） | **0.02 GiB**（23 MiB） | ~0.02 GiB | **是** |
+| `results/experiments/`（72 单元正式结果，`decision` 级） | **0.61 GiB** | ~1.0–1.5 GiB | **是** |
+| **合计** | **~12.7 GiB** | **~22–26 GiB** | 两套合计约 **35–39 GiB** |
 
-### 4.2 单张 RTX 4090（48 GB）各阶段耗时预估
+### 4.2 单张 RTX 4090（48 GB）各阶段耗时参考
 
-| 阶段 | `qwen3-8b-nothink` | `qwen3-8b` Thinking |
+| 阶段 | `qwen3-8b-nothink`（实测） | `qwen3-8b` Thinking（推算） |
 |---|---|---|
-| Step A：原生引擎共享采集（`--engine native`，开启 Prefix Caching） | ~3–5 小时 | ~12–18 小时 |
-| Step B1：4 个无补答探测方法训练（`greedy_finish`/`knapsack_finish`/`live_finish`/`live_correct`） | ~1.5–2 小时 | ~3–4 小时 |
-| Step B2：2 个补答探测方法训练（`greedy_gain` + `live_gain`） | ~6–8 小时 | ~12–16 小时 |
-| Step C：正式 `--formal` 测试（72 单元，3 档 × 3 种子 × 8 方法） | ~3–4 小时 | ~8–12 小时 |
-| **总计** | **~14–19 小时** | **~35–50 小时** |
+| Step A：原生引擎共享采集（`--engine native --memory 0.85 --sequences 256`） | **8.6 小时**（53,600 条，42.31M Token） | ~28–34 小时 |
+| Step B1：4 个无补答探测方法训练（`greedy_finish`/`knapsack_finish`/`live_finish`/`live_correct`） | **8.0 小时**（前两者各 6.5m，后两者各 ~3.8h） | ~12–16 小时 |
+| Step B2：2 个补答探测方法训练（`greedy_gain` + `live_gain`，方案 2 网格） | **18.8 小时**（`greedy_gain` 8.4h + `live_gain` 10.4h） | ~22–28 小时 |
+| Step C：正式 `--formal` 测试（72 单元，`--record-level decision`） | **23.1 小时**（83,246s） | ~45–60 小时 |
+| **总计** | **~58.5 小时（已全量完成并验收）** | ~107–138 小时 |
 
 ---
 

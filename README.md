@@ -25,7 +25,7 @@ PYTHONPATH=src python3 examples/13_round_robin.py
 | Transformers 生成 | `uv sync --locked --extra dev --extra hf`，参考[后端指南](docs/guides/backend.md) |
 | 单模型 Hidden State 和学习型方法 | 在单独的全新工作目录按[补丁版 vLLM 安装指南](docs/guides/backend.md#2-新建环境)配置 Python 3.12 和 GPU 环境 |
 
-项目不分发基础模型、正式数据、预测器权重或实验成绩。按[数据准备指南](docs/guides/gsm8k.md)重建 GSM8K，或直接预览[主实验矩阵](experiments/gsm8k/qwen2.5-1.5b-instruct/main.json)。
+项目不分发基础模型、正式数据、预测器权重或实验成绩。按[GSM8K 数据指南](docs/guides/gsm8k.md)或 [MATH-500 实验指南](docs/guides/math500.md)重建数据，或直接预览[GSM8K 主实验矩阵](experiments/gsm8k/qwen2.5-1.5b-instruct/main.json)与 [MATH-500 主实验矩阵](experiments/math500/qwen3-8b-nothink/main.json)。
 
 ```bash
 PYTHONPATH=src python3 scripts/run.py \
@@ -100,7 +100,7 @@ PYTHONPATH=src python3 examples/12_rescore.py results/demo-math --strict --outpu
 | 希望完成的工作 | 阅读资料 |
 |---|---|
 | 理解整体设计、模块职责和任务扩展边界 | [架构设计说明](docs/architecture/overview.md) |
-| 运行 GSM8K、配置强制作答或离线重评 | [Task 与 Workflow 使用指南](docs/guides/task-workflow.md) |
+| 运行 GSM8K / MATH-500、配置强制作答或离线重评 | [Task 与 Workflow 使用指南](docs/guides/task-workflow.md) · [MATH-500 实验手册](docs/guides/math500.md) |
 | 理解任务、预算和评分边界 | [Task 与 Workflow 架构](docs/architecture/task-workflow.md) |
 | 理解预算守恒、并发和原请求续跑 | [核心机制](docs/architecture/runtime.md) |
 | 手动控制、Fixed、事件、资源释放 | [使用指南](docs/guides/runtime.md) |
@@ -124,7 +124,7 @@ uv run --no-sync mypy src
 
 `vbl` 管理执行、观测、模型适配及通用策略协议。`vbl_policies` 提供八种策略和批处理入口。二者随同一个发行包安装，可以单独导入 `vbl`。示例和验收脚本在发行源码中。真实模型通过本地路径指定。
 
-同一发行包还提供 `vbl_datasets`、`vbl_tasks`、`vbl_workflows`、`vbl_evaluation` 和 `vbl_experiments`。实验脚本和预设配置从源码根目录使用。内置任务为数值问答，内置八种预算分配方法。训练、其他任务及策略可沿各自的接口扩展。
+同一发行包还提供 `vbl_datasets`、`vbl_tasks`、`vbl_workflows`、`vbl_evaluation` 和 `vbl_experiments`。实验脚本和预设配置从源码根目录使用。内置任务包括数值问答（`NumericTask`）与通用数学符号解答（`MathTask` / `math_boxed@1`），内置八种预算分配方法。训练、其他任务及策略可沿各自的接口扩展。
 
 ## 许可
 

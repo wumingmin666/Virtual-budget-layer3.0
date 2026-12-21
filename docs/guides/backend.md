@@ -63,7 +63,7 @@ def answer(model_path, question):
 | 决策边界 Hidden State | 仅测试替身 | 仅作离线对照 | 显式启用 V1，见下文 |
 | 默认驻留条数 | 2048 | 32 | 32 |
 
-Transformers 对各请求依次执行 Forward，可通过 `kv_capacity_tokens` 限制驻留总量。vLLM 先检查 Prompt 加硬上限需要的完整 KV 块，默认 `gpu_memory_utilization=0.45`。等待仍占驻留容量，容量不足引发 CapacityError。当前 vLLM 限单进程、单输出、同步、无投机、单 KV group 的标准全注意力，关闭 prefix caching 和隐式抢占重算。切换模型时应测试其实际架构兼容性。
+Transformers 对各请求依次执行 Forward，可通过 `kv_capacity_tokens` 限制驻留总量。vLLM 先检查 Prompt 加硬上限需要的完整 KV 块，默认 `gpu_memory_utilization=0.45`（实验配置可通过 `configs/backends/<profile>.json` 的 `engine: "vllm"` 定制规格，例如 8B 模型使用 [vllm-8b.json](../../configs/backends/vllm-8b.json) 的 `0.75` 与 `resident_capacity=16`）。等待仍占驻留容量，容量不足引发 CapacityError。当前 vLLM 限单进程、单输出、同步、无投机、单 KV group 的标准全注意力，关闭 prefix caching 和隐式抢占重算。切换模型时应测试其实际架构兼容性。
 
 ## 4. 新增 Backend Adapter
 
@@ -170,9 +170,15 @@ policy = DeferredFixed(allocate)
 
 ## 6. 验证补丁版 vLLM
 
-在第 5 节的环境变量已设置、VBL_MODEL 指向待验收的完整本地文本生成模型后执行。测试使用小型合成提示，并分别验证位置、前缀对齐、等待与续额。务必传入后端参数，否则专项用例将跳过。
+在第 5 节的环境变量已设置、VBL_MODEL 指向待验收的完整本地文本生成模型后执行。测试使用小型合成提示，并分别验证位置、前缀对齐、等待与续额。务必传入后端参数，否则专项用例将跳过。对于 8B 等较大模型，通过 `--gpu-memory-utilization` 显式提高显存比例（默认 `0.3` 仅适用于 1.5B 级模型）。
 
 ```bash
+# 1.5B 级模型（默认显存比例 0.3）
 .venv/bin/python -m pytest -q tests/backends/test_vllm_alignment.py \
   tests/backends/test_vllm_features.py --backend vllm --model "$VBL_MODEL"
+
+# 8B 级模型（如 Qwen3-8B，单卡 48GB 建议 0.75）
+.venv/bin/python -m pytest -q tests/backends/test_vllm_alignment.py \
+  tests/backends/test_vllm_features.py --backend vllm --model "$VBL_MODEL" \
+  --gpu-memory-utilization 0.75
 ```
