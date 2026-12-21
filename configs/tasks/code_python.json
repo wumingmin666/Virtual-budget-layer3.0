@@ -1,0 +1,6 @@
+{
+  "contract": "code_python@1",
+  "template": "Write a Python function to solve the following problem. Put your final self-contained Python solution inside a single ```python ... ``` code block.\n\nProblem:\n{question}",
+  "policy": "native_default",
+  "instruction": "\n\nOutput only the complete, self-contained Python solution with no explanation:\n```python\n"
+}

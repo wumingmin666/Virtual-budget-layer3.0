@@ -1,0 +1,9 @@
+{
+  "path": "llm/DeepSeek-R1-Distill-Llama-8B",
+  "dtype": "bfloat16",
+  "output_protocol": {
+    "mode": "tagged",
+    "start": "<think>",
+    "end": "</think>"
+  }
+}

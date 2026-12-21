@@ -1,0 +1,63 @@
+{
+  "version": "v1",
+  "source": {
+    "dataset": "google-research-datasets/mbpp",
+    "config": "sanitized",
+    "counts": {
+      "train": 120,
+      "test": 257,
+      "validation": 43,
+      "prompt": 7
+    },
+    "columns": [
+      "source_file",
+      "task_id",
+      "prompt",
+      "code",
+      "test_imports",
+      "test_list"
+    ]
+  },
+  "prompt_exposure": "all_test_list",
+  "reference_verification": {
+    "passed": 427,
+    "failed_task_ids": []
+  },
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "samples": 120,
+      "sha256": "45902bce0fb57ea3f085ceeb850bdc021f677ba10424eca56adb13a89948e2a3"
+    },
+    "validation": {
+      "file": "validation.jsonl",
+      "samples": 43,
+      "sha256": "da47b418fd5380f62d5d181651b97b87be6e3368471264bce27fba6a7f69e24c"
+    },
+    "calibration": {
+      "file": "calibration.jsonl",
+      "samples": 3,
+      "sha256": "76500ba538b6335382f9d90fe4d4cf9f2992fc7a4eb1353ac04b12c22ee28f87",
+      "offset": 4,
+      "source_samples": 7
+    },
+    "test": {
+      "file": "test.jsonl",
+      "samples": 257,
+      "sha256": "7bbefd1d99dcef9a4bdd1062877832399e43f0be8ad405810d490cee88af448a"
+    },
+    "development": {
+      "file": "calibration.jsonl",
+      "samples": 4,
+      "sha256": "76500ba538b6335382f9d90fe4d4cf9f2992fc7a4eb1353ac04b12c22ee28f87",
+      "source_samples": 7
+    }
+  },
+  "training_identity": {
+    "train_count": 120,
+    "validation_count": 43,
+    "dataset_sha256": "816839c8a75772b845cb010d53a5ba70592b2898fcdb1ca960348d59e58cb97b",
+    "validation_sha256": "4a1a454908b73afe159fe761b66a1ac8964b27a944058be1c432b3e85b71ca7a",
+    "partition_sha256": "548eae34ff6bfb875c0be353aca42849ec4a8d0df86ddd8e9549b872842afef5"
+  }
+}

@@ -6,6 +6,8 @@ import time
 
 from vbl_evaluation import Evaluator, build_scorer
 from vbl_tasks import (
+    CodeAnswerContract,
+    CodeTask,
     FinalizationSpec,
     MathAnswerContract,
     MathPromptBuilder,
@@ -106,4 +108,6 @@ def make_task(cfg):
     finalization = FinalizationSpec(tc["instruction"])
     if tc["contract"].startswith("math_"):
         return MathTask(builder, MathAnswerContract(tc["contract"]), finalization)
+    if tc["contract"].startswith("code_"):
+        return CodeTask(builder, CodeAnswerContract(tc["contract"]), finalization)
     return NumericTask(builder, NumericAnswerContract(tc["contract"]), finalization)

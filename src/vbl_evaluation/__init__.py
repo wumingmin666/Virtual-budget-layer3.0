@@ -1,8 +1,10 @@
+from .code_scorer import CodeExecutionScorer, parse_code_reference
 from .evaluator import Evaluator
 from .results import EvaluationReport, ScoreResult
 from .scorers import Judgment, MathScorer, NumericScorer, Scorer, build_scorer
 
 __all__ = [
+    "CodeExecutionScorer",
     "Evaluator",
     "EvaluationReport",
     "ScoreResult",
@@ -11,4 +13,5 @@ __all__ = [
     "Scorer",
     "Judgment",
     "build_scorer",
+    "parse_code_reference",
 ]

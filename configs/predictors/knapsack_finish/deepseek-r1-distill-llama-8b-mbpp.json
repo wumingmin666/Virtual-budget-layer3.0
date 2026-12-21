@@ -1,0 +1,26 @@
+{
+  "method_id": "knapsack_finish",
+  "model": "deepseek-r1-distill-llama-8b",
+  "data": {
+    "draws_per_question": 8,
+    "hard_cap": 4096
+  },
+  "interval": 128,
+  "feature": "post_norm_last_valid_bf16_v1",
+  "network": {
+    "hidden_dim": 64,
+    "dropout": 0.2
+  },
+  "training": {
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "learning_rate": 0.0003,
+    "weight_decay": 0.05,
+    "batch_size": 32,
+    "patience": 8,
+    "epochs": 60
+  }
+}

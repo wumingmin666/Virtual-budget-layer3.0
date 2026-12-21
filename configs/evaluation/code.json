@@ -1,0 +1,5 @@
+{
+  "method": "code_execution",
+  "timeout_seconds": 3.0,
+  "memory_limit_mb": 1024
+}

@@ -205,3 +205,39 @@ def test_math500_qwen3_profiles(
             spec["data"]["hard_cap"],
             spec["data"]["draws_per_question"],
         ) == (name, exp_interval, pred, exp_draws)
+
+
+def test_mbpp_deepseek_llama_profile():
+    from vbl_experiments.config import component_config
+    from vbl_policies.registry import LEARNED, METHODS
+    from vbl_workflows import OutputProtocol
+
+    name = "deepseek-r1-distill-llama-8b"
+    x = ROOT / "experiments/mbpp" / name
+    with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
+        resolve(x / "main.json")
+    cfg = resolve(x / "main.json", budgets=[512])
+    assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
+    by_policy = {m["policy"]: m for m in cfg["methods"]}
+    assert by_policy["round_robin"]["options"] == {"quantum": 128}
+    assert by_policy["live_gain"]["options"] == {"quantum": 256}
+    assert cfg["model"]["backend"] == "vllm"
+    assert cfg["model"]["backend_profile"] == "vllm-8b"
+    assert cfg["model"]["gpu_memory_utilization"] == 0.75
+    assert cfg["model"]["resident_capacity"] == 16
+    assert cfg["model"]["max_model_len"] == 8192
+    assert OutputProtocol.from_config(cfg["model"]) == OutputProtocol("<think>", "</think>")
+    assert cfg["workflow"]["reasoning_hard_cap"] == 4096
+    assert cfg["workflow"]["finalization_mode"] == "prompt_only"
+    assert cfg["workflow"]["answer_budget"]["mode"] == "guaranteed"
+    assert cfg["workflow"]["answer_budget"]["max_tokens"] >= 256
+    assert cfg["task"]["contract"] == "code_python@1"
+    assert cfg["evaluation"]["method"] == "code_execution"
+    source = resolve(x / "collect.json", split="collection")
+    assert source["collection"]["splits"] == {"train": 120, "validation": 43}
+    for method in LEARNED:
+        t = resolve(x / "train" / f"{method}.json", split="training")
+        spec = component_config("predictors/" + method, name + "-mbpp")
+        assert t["trajectory_version"] == source["version"]
+        assert spec["model"] == name
+        assert spec["data"]["hard_cap"] <= source["collection"]["hard_cap"]
