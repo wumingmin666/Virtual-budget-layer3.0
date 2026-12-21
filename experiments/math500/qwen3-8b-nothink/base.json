@@ -1,0 +1,23 @@
+{
+  "schema_version": 3,
+  "setting_id": "math500-qwen3-8b-nothink-v1",
+  "dataset": "math500",
+  "model": "qwen3-8b-nothink",
+  "backend": "vllm-8b",
+  "task": "math_boxed",
+  "evaluation": "math",
+  "workflow": "math_reasoning",
+  "batch_size": 16,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "record_level": "basic",
+  "runtime": {
+    "max_model_len": 4096
+  },
+  "workflow_overrides": {
+    "reasoning_hard_cap": 1536
+  }
+}

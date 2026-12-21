@@ -1,4 +1,5 @@
-from vbl_evaluation import NumericScorer
+from vbl.models import validate_chat_template_kwargs
+from vbl_evaluation import build_scorer
 from vbl_policies.registry import METHODS
 from vbl_workflows import AnswerBudget, OutputProtocol, Sampling
 
@@ -21,9 +22,22 @@ def _override(cfg, section, key):
 
 def _runtime(cfg, resources, backend):
     if cfg["schema_version"] == 3:
-        if resources.keys() - {"path", "dtype", "output_protocol", "max_model_len"}:
+        if resources.keys() - {
+            "path",
+            "dtype",
+            "output_protocol",
+            "max_model_len",
+            "chat_template_kwargs",
+        }:
             raise ValueError("unsupported model field")
-        if backend.keys() - {"resident_capacity", "gpu_memory_utilization", "max_model_len"}:
+        if "chat_template_kwargs" in resources:
+            validate_chat_template_kwargs(resources["chat_template_kwargs"])
+        if backend.keys() - {
+            "engine",
+            "resident_capacity",
+            "gpu_memory_utilization",
+            "max_model_len",
+        }:
             raise ValueError("unsupported backend field")
         for component in (resources, backend):
             if "max_model_len" in component:
@@ -135,15 +149,23 @@ def resolve(path, paths=None, split="test", *, budgets=None, inspection=False):
         if not names:
             raise ValueError("empty method matrix")
     backend = cfg.pop("backend")
-    model = _runtime(
-        cfg, component_config("models", cfg["model"]), component_config("backends", backend)
-    )
-    model["backend"] = backend
+    backend_cfg = component_config("backends", backend)
+    engine = backend_cfg.pop("engine", backend)
+    if not isinstance(engine, str):
+        raise ValueError("unsupported experiment backend or dtype")
+    model = _runtime(cfg, component_config("models", cfg["model"]), backend_cfg)
+    model["backend"] = engine
+    if backend != engine:
+        model["backend_profile"] = backend
     model["path"] = str(child(paths["model_root"], model["path"]))
-    if backend not in {"fake", "vllm"} or model["dtype"] != "bfloat16":
+    if engine not in {"fake", "vllm"} or model["dtype"] != "bfloat16":
         raise ValueError("unsupported experiment backend or dtype")
     model.setdefault("output_protocol", {"mode": "plain"})
     OutputProtocol.from_config(model)
+    if "chat_template_kwargs" in model:
+        model["chat_template_kwargs"] = dict(
+            validate_chat_template_kwargs(model["chat_template_kwargs"])
+        )
     cfg["model"] = model
     if (
         type(cfg["batch_size"]) is not int
@@ -163,7 +185,7 @@ def resolve(path, paths=None, split="test", *, budgets=None, inspection=False):
         Sampling(**flow["reasoning_sampling"])
         Sampling(**flow["answer_sampling"])
         AnswerBudget(**flow["answer_budget"])
-        NumericScorer(**cfg["evaluation"])
+        build_scorer(cfg["evaluation"])
         return cfg
     if budgets is not None:
         cfg["reasoning_budgets_per_query"] = budgets
@@ -182,16 +204,17 @@ def resolve(path, paths=None, split="test", *, budgets=None, inspection=False):
         Sampling(seed=seed, **flow["reasoning_sampling"])
     Sampling(**flow["answer_sampling"])
     AnswerBudget(**flow["answer_budget"])
-    NumericScorer(**cfg["evaluation"])
+    build_scorer(cfg["evaluation"])
     return cfg
 
 
 def generation_protocol(cfg):
     from .manifest import fingerprint
 
-    return fingerprint(
-        dict(
-            output_protocol=cfg["model"].get("output_protocol"),
-            **{k: cfg[k] for k in ("task", "workflow", "evaluation", "model_id")},
-        )
+    fields = dict(
+        output_protocol=cfg["model"].get("output_protocol"),
+        **{k: cfg[k] for k in ("task", "workflow", "evaluation", "model_id")},
     )
+    if cfg["model"].get("chat_template_kwargs"):
+        fields["chat_template_kwargs"] = cfg["model"]["chat_template_kwargs"]
+    return fingerprint(fields)

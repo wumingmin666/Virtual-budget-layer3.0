@@ -118,7 +118,11 @@ def factories_for(cfg, paths, model_sha):
 
             model = cfg["model"]
             if decoder is None:
-                decoder = ModelAdapter(model["path"], model["max_model_len"]).metadata
+                decoder = ModelAdapter(
+                    model["path"],
+                    model["max_model_len"],
+                    chat_template_kwargs=model.get("chat_template_kwargs"),
+                ).metadata
             item["feature_source"] = feature_source(need, model["backend"], decoder.hidden_size)
         info[name] = item
     return factories, info
@@ -138,6 +142,7 @@ def engine(cfg, refs):
         resident_capacity=model["resident_capacity"],
         max_model_len=model["max_model_len"],
         gpu_memory_utilization=model["gpu_memory_utilization"],
+        chat_template_kwargs=model.get("chat_template_kwargs"),
     )
     return backend, backend.model_adapter
 

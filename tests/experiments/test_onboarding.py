@@ -120,3 +120,88 @@ def test_v2_migration(tmp_path):
     old = resolve(tmp_path / "legacy")
     assert old["task"]["contract"] == "numeric_boxed@1"
     assert old["workflow"]["reasoning_hard_cap"] == 256
+
+
+def test_chat_template_kwargs_config_and_protocol():
+    from vbl_experiments.config import component_config, generation_protocol
+    from vbl_workflows import OutputProtocol
+
+    cfg = dict(schema_version=3, workflow=dict(reasoning_hard_cap=256))
+    backend = dict(max_model_len=2048)
+    valid = _runtime(
+        cfg,
+        dict(path="llm/M", dtype="bfloat16", chat_template_kwargs={"enable_thinking": False}),
+        backend,
+    )
+    assert valid["chat_template_kwargs"] == {"enable_thinking": False}
+    with pytest.raises(ValueError, match="chat_template_kwargs"):
+        _runtime(cfg, dict(chat_template_kwargs={"tokenize": True}), backend)
+
+    base = resolve(X / "main.json", inspection=True)
+    original_fp = generation_protocol(base)
+    with_empty = {**base, "model": {**base["model"], "chat_template_kwargs": {}}}
+    assert generation_protocol(with_empty) == original_fp
+
+    think = {**base, "model": {**base["model"], "chat_template_kwargs": {"enable_thinking": True}}}
+    nothink = {
+        **base,
+        "model": {**base["model"], "chat_template_kwargs": {"enable_thinking": False}},
+    }
+    assert generation_protocol(think) != original_fp
+    assert generation_protocol(think) != generation_protocol(nothink)
+
+    for name, expected in (("qwen3-8b", True), ("qwen3-8b-nothink", False)):
+        spec = component_config("models", name)
+        assert spec["path"] == "llm/Qwen3-8B"
+        assert spec["dtype"] == "bfloat16"
+        assert spec["chat_template_kwargs"] == {"enable_thinking": expected}
+        assert OutputProtocol.from_config(spec) == OutputProtocol("<think>", "</think>")
+
+
+@pytest.mark.parametrize(
+    "name,thinking,context,raw,pred,cap,interval,draws,gain_interval,gain_draws",
+    [
+        ("qwen3-8b", True, 8192, 6144, 4096, 4096, 128, 6, 256, 3),
+        ("qwen3-8b-nothink", False, 4096, 2048, 2048, 1536, 64, 8, 128, 4),
+    ],
+)
+def test_math500_qwen3_profiles(
+    name, thinking, context, raw, pred, cap, interval, draws, gain_interval, gain_draws
+):
+    from vbl_experiments.config import component_config
+    from vbl_policies.registry import LEARNED, METHODS
+
+    x = ROOT / "experiments/math500" / name
+    with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
+        resolve(x / "main.json")
+    cfg = resolve(x / "main.json", budgets=[256])
+    assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
+    by_policy = {m["policy"]: m for m in cfg["methods"]}
+    assert by_policy["round_robin"]["options"] == {"quantum": interval}
+    assert by_policy["live_gain"]["options"] == {"quantum": gain_interval}
+    assert cfg["model"]["backend"] == "vllm"
+    assert cfg["model"]["backend_profile"] == "vllm-8b"
+    assert cfg["model"]["gpu_memory_utilization"] == 0.75
+    assert cfg["model"]["resident_capacity"] == 16
+    assert cfg["model"]["max_model_len"] == context
+    assert cfg["model"]["chat_template_kwargs"] == {"enable_thinking": thinking}
+    assert cfg["workflow"]["reasoning_hard_cap"] == cap
+    assert cfg["workflow"]["finalization_mode"] == "prompt_only"
+    assert cfg["workflow"]["answer_budget"] == {"mode": "guaranteed", "max_tokens": 64}
+    assert cfg["task"]["contract"] == "math_boxed@1"
+    assert cfg["evaluation"]["method"] == "math_equivalence"
+    source = resolve(x / "collect.json", split="collection")
+    assert source["collection"]["hard_cap"] == raw
+    assert source["collection"]["samples_per_question"] == draws
+    for method in LEARNED:
+        t = resolve(x / "train" / f"{method}.json", split="training")
+        spec = component_config("predictors/" + method, name + "-math500")
+        assert t["trajectory_version"] == source["version"]
+        exp_interval = gain_interval if method in ("greedy_gain", "live_gain") else interval
+        exp_draws = gain_draws if method in ("greedy_gain", "live_gain") else draws
+        assert (
+            spec["model"],
+            spec["interval"],
+            spec["data"]["hard_cap"],
+            spec["data"]["draws_per_question"],
+        ) == (name, exp_interval, pred, exp_draws)

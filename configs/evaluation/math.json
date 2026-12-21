@@ -1,0 +1,8 @@
+{
+  "method": "math_equivalence",
+  "symbolic_backend": "math_verify",
+  "relative_tolerance": 0.0001,
+  "absolute_tolerance": 1e-8,
+  "timeout_seconds": 5,
+  "float_rounding": 6
+}

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 from ..errors import CapabilityError, CapacityError
@@ -12,6 +15,26 @@ SystemPromptPolicy = Literal["native_default", "explicit", "none", "preformatted
 SYSTEM_PROMPT_POLICIES = frozenset(
     cast(tuple[str, ...], ("native_default", "explicit", "none", "preformatted"))
 )
+_RESERVED_CHAT_TEMPLATE_KWARGS = frozenset({"conversation", "tokenize", "add_generation_prompt"})
+
+
+def validate_chat_template_kwargs(
+    kwargs: Mapping[str, Any] | None,
+) -> Mapping[str, bool | int | float | str]:
+    if kwargs is None:
+        return MappingProxyType({})
+    if not isinstance(kwargs, Mapping):
+        raise ValueError("chat_template_kwargs must be a mapping")
+    cleaned: dict[str, bool | int | float | str] = {}
+    for key, value in kwargs.items():
+        if not isinstance(key, str) or not key.strip() or key in _RESERVED_CHAT_TEMPLATE_KWARGS:
+            raise ValueError(f"invalid chat_template_kwargs key: {key!r}")
+        if not isinstance(value, (bool, int, float, str)):
+            raise ValueError(f"invalid chat_template_kwargs value for {key!r}")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"invalid chat_template_kwargs value for {key!r}")
+        cleaned[key] = value
+    return MappingProxyType(cleaned)
 
 
 def validate_system_prompt_policy(
@@ -62,9 +85,13 @@ def render_prompt(
     use_chat_template: bool,
     policy: str,
     system_prompt: str | None = None,
+    chat_template_kwargs: Mapping[str, Any] | None = None,
 ) -> str:
     validate_system_prompt_policy(policy, system_prompt, use_chat_template=use_chat_template)
+    extra = validate_chat_template_kwargs(chat_template_kwargs)
     if not use_chat_template:
+        if extra:
+            raise ValueError("chat_template_kwargs requires chat template rendering to be enabled")
         if not user_content:
             raise ValueError("preformatted prompt must not be empty")
         return user_content
@@ -75,6 +102,7 @@ def render_prompt(
             chat_messages(user_content, policy=policy, system_prompt=system_prompt),
             tokenize=False,
             add_generation_prompt=True,
+            **extra,
         )
     )
 
@@ -82,10 +110,17 @@ def render_prompt(
 class ModelAdapter:
     """Shared tokenization, rendering and admission for local causal language models."""
 
-    def __init__(self, model: str, max_model_len: int | None = None):
+    def __init__(
+        self,
+        model: str,
+        max_model_len: int | None = None,
+        *,
+        chat_template_kwargs: Mapping[str, Any] | None = None,
+    ):
         from transformers import AutoConfig, AutoTokenizer, GenerationConfig
 
         self.model = model
+        self.chat_template_kwargs = validate_chat_template_kwargs(chat_template_kwargs)
         self.config = AutoConfig.from_pretrained(model, local_files_only=True)
         require_generation(self.config)
         self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True)
@@ -108,6 +143,7 @@ class ModelAdapter:
             use_chat_template=policy != "preformatted",
             policy=policy,
             system_prompt=system_prompt,
+            chat_template_kwargs=getattr(self, "chat_template_kwargs", None),
         )
 
     def decode(self, token_ids: tuple[int, ...], *, preserve: tuple[str, ...] = ()) -> str:

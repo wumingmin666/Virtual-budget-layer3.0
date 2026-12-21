@@ -1,0 +1,78 @@
+{
+  "version": "v1",
+  "source": {
+    "math500": {
+      "repo_id": "HuggingFaceH4/MATH-500",
+      "revision": "6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be",
+      "split": "test",
+      "rows": 500,
+      "columns": [
+        "problem",
+        "solution",
+        "answer",
+        "subject",
+        "level",
+        "unique_id"
+      ]
+    },
+    "hendrycks_math": {
+      "repo_id": "EleutherAI/hendrycks_math",
+      "revision": "21a5633873b6a120296cce3e2df9d5550074f4a3",
+      "split": "train",
+      "rows": 7500,
+      "subjects": {
+        "algebra": 1744,
+        "counting_and_probability": 771,
+        "geometry": 870,
+        "intermediate_algebra": 1295,
+        "number_theory": 869,
+        "prealgebra": 1205,
+        "precalculus": 746
+      }
+    }
+  },
+  "split_seed": 42,
+  "cleaning": {
+    "clean_pool": 7497,
+    "dropped_invalid_boxed": 2,
+    "dropped_test_overlap": 0,
+    "dropped_internal_duplicate": 1
+  },
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "samples": 6000,
+      "sha256": "22b2c9ac28ea332d8353053c27e3e4aedc5df82b793fe1c8a0b14830894aa6a7"
+    },
+    "validation": {
+      "file": "validation.jsonl",
+      "samples": 700,
+      "sha256": "99acbbf89bea8bb4db9f42cb5edc98cf71107f595fd24c7f34592076c92c404c"
+    },
+    "calibration": {
+      "file": "calibration.jsonl",
+      "samples": 733,
+      "sha256": "cfd8ac79ffbe86c5ca3228bcabb54fad770174735105bc7c0503070a7baa554b",
+      "offset": 64,
+      "source_samples": 797
+    },
+    "test": {
+      "file": "test.jsonl",
+      "samples": 500,
+      "sha256": "ff13266f6b2eba46aa4502dbfa6b3da9007a30f43f6947dc3cebb321e151fde6"
+    },
+    "development": {
+      "file": "calibration.jsonl",
+      "samples": 64,
+      "sha256": "cfd8ac79ffbe86c5ca3228bcabb54fad770174735105bc7c0503070a7baa554b",
+      "source_samples": 797
+    }
+  },
+  "training_identity": {
+    "train_count": 6000,
+    "validation_count": 700,
+    "dataset_sha256": "d29d9eeee234753081d5455919173906f33d266a4243f83f233b48e806bccd6f",
+    "validation_sha256": "1162ee1f1412632f93abcf09d4fc2de1e8405b62ac56fbe748d081e9755eda1f",
+    "partition_sha256": "bdb041b776dde6d57ecd147d2f17ff9964ccf0673a4119f2f558c5a80e3bb7b8"
+  }
+}

@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from vbl_datasets import Batch, GSM8KAdapter, JsonlAdapter
-from vbl_tasks import numeric_value
+from vbl_evaluation import build_scorer
 
 from .manifest import digest, fingerprint
 
@@ -32,8 +32,9 @@ def batches_for(spec, size, count=None):
 def load_data(cfg):
     batches = batches_for(cfg["dataset"], cfg["batch_size"], cfg.get("limit"))
     refs = [ref for batch in batches for ref in batch.references]
+    scorer = build_scorer(cfg.get("evaluation", {}))
     if len(refs) != sum(len(b.inputs) for b in batches) or any(
-        numeric_value(r.answer) is None for r in refs
+        not scorer.can_score_reference(r.answer) for r in refs
     ):
         raise ValueError("unscorable references")
     return batches, refs

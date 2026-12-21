@@ -23,7 +23,11 @@ def check_run_context(cfg, batches):
     from vbl.models import ModelAdapter
 
     model = cfg["model"]
-    adapter = ModelAdapter(model["path"], model["max_model_len"])
+    adapter = ModelAdapter(
+        model["path"],
+        model["max_model_len"],
+        chat_template_kwargs=model.get("chat_template_kwargs"),
+    )
     io = ModelIO(adapter, (), OutputProtocol.from_config(model))
     task = make_task(cfg)
     longest = max(len(io.render(task.build_prompt(item))[0]) for b in batches for item in b.inputs)

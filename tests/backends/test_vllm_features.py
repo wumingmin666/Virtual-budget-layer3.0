@@ -30,7 +30,9 @@ def engine(request):
     from vbl.backends.vllm import VLLMBackend
 
     b = VLLMBackend(
-        request.config.getoption("--model"), max_model_len=2048, gpu_memory_utilization=0.3
+        request.config.getoption("--model"),
+        max_model_len=2048,
+        gpu_memory_utilization=request.config.getoption("--gpu-memory-utilization"),
     )
     with VBLRuntime(b) as rt:
         yield rt, b

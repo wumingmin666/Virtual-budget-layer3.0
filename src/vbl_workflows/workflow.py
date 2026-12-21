@@ -204,6 +204,12 @@ class ReasoningWorkflow:
                 "backend_id": self.executor.backend_id,
                 "context_limit": io.limit,
                 "output_protocol": io.protocol,
+                "chat_template_kwargs": (
+                    dict(io.adapter.chat_template_kwargs)
+                    if isinstance(io.adapter, ModelAdapter)
+                    and getattr(io.adapter, "chat_template_kwargs", None)
+                    else None
+                ),
                 "task": type(self.task).__name__,
                 "contract": self.task.contract.name,
                 "instruction": self.task.finalization.instruction,
