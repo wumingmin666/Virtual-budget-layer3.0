@@ -1,0 +1,7 @@
+{
+  "base": "../base.json",
+  "policy": "live_finish",
+  "trajectory_version": "final-v1",
+  "version": "final-1",
+  "training": "live_finish/qwen3-8b-nothink-commonsenseqa"
+}

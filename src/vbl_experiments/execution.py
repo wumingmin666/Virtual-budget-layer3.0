@@ -12,6 +12,8 @@ from vbl_tasks import (
     MathAnswerContract,
     MathPromptBuilder,
     MathTask,
+    MultipleChoiceAnswerContract,
+    MultipleChoiceTask,
     NumericAnswerContract,
     NumericTask,
 )
@@ -110,4 +112,8 @@ def make_task(cfg):
         return MathTask(builder, MathAnswerContract(tc["contract"]), finalization)
     if tc["contract"].startswith("code_"):
         return CodeTask(builder, CodeAnswerContract(tc["contract"]), finalization)
+    if tc["contract"].startswith("choice_"):
+        return MultipleChoiceTask(
+            builder, MultipleChoiceAnswerContract(tc["contract"]), finalization
+        )
     return NumericTask(builder, NumericAnswerContract(tc["contract"]), finalization)

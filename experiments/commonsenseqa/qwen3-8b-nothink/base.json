@@ -1,0 +1,23 @@
+{
+  "schema_version": 3,
+  "setting_id": "commonsenseqa-qwen3-8b-nothink-v1",
+  "dataset": "commonsenseqa",
+  "model": "qwen3-8b-nothink",
+  "backend": "vllm-8b",
+  "task": "choice_abcde",
+  "evaluation": "choice",
+  "workflow": "choice_reasoning",
+  "batch_size": 16,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "record_level": "basic",
+  "runtime": {
+    "max_model_len": 2048
+  },
+  "workflow_overrides": {
+    "reasoning_hard_cap": 512
+  }
+}

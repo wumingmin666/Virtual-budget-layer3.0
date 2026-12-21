@@ -1,0 +1,6 @@
+{
+  "contract": "choice_abcde@1",
+  "template": "Answer the following multiple-choice question step by step. End your response with \"Final Answer: X\" where X is the single option letter (A, B, C, D, or E).\n\nQuestion:\n{question}",
+  "policy": "native_default",
+  "instruction": "\n\nReturn only the single option letter (A, B, C, D, or E) with no explanation.\nFinal Answer: "
+}

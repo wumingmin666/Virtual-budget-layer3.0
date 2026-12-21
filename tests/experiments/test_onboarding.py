@@ -241,3 +241,32 @@ def test_mbpp_deepseek_llama_profile():
         assert t["trajectory_version"] == source["version"]
         assert spec["model"] == name
         assert spec["data"]["hard_cap"] <= source["collection"]["hard_cap"]
+
+
+def test_commonsenseqa_qwen3_nothink_profile():
+    from vbl_experiments.config import component_config
+    from vbl_policies.registry import LEARNED, METHODS
+    from vbl_workflows import OutputProtocol
+
+    name = "qwen3-8b-nothink"
+    x = ROOT / "experiments/commonsenseqa" / name
+    with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
+        resolve(x / "main.json")
+    cfg = resolve(x / "main.json", budgets=[128])
+    assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
+    assert cfg["model"]["backend"] == "vllm"
+    assert cfg["model"]["backend_profile"] == "vllm-8b"
+    assert cfg["model"]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert OutputProtocol.from_config(cfg["model"]) == OutputProtocol("<think>", "</think>")
+    assert cfg["workflow"]["finalization_mode"] == "constrained"
+    assert cfg["workflow"]["answer_budget"] == {"mode": "guaranteed", "max_tokens": 4}
+    assert cfg["task"]["contract"] == "choice_abcde@1"
+    assert cfg["evaluation"]["method"] == "choice_exact"
+    source = resolve(x / "collect.json", split="collection")
+    assert source["collection"]["splits"] == {"train": 6000, "validation": 700}
+    for method in LEARNED:
+        t = resolve(x / "train" / f"{method}.json", split="training")
+        spec = component_config("predictors/" + method, name + "-commonsenseqa")
+        assert t["trajectory_version"] == source["version"]
+        assert spec["model"] == name
+        assert spec["data"]["hard_cap"] <= source["collection"]["hard_cap"]

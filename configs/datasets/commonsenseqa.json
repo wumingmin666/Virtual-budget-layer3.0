@@ -1,0 +1,15 @@
+{
+  "format": "jsonl",
+  "root": "commonsenseqa/processed/v1",
+  "manifest": "commonsenseqa/v1.manifest.json",
+  "version": "v1",
+  "dataset_id": "tau/commonsense_qa-val-v1",
+  "training_id": "tau/commonsense_qa-train-v1",
+  "fields": {
+    "id_field": "problem_id",
+    "input_fields": {
+      "question": "question"
+    },
+    "answer_field": "gold_answer"
+  }
+}
