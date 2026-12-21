@@ -264,4 +264,8 @@ def build_scorer(config: Mapping[str, Any]) -> Scorer:
         return NumericScorer(**params)
     if method == "math_equivalence":
         return MathScorer(**params)
+    if method == "code_execution":
+        from .code_scorer import CodeExecutionScorer
+
+        return CodeExecutionScorer(**params)
     raise ValueError(f"unsupported evaluation method: {method!r}")

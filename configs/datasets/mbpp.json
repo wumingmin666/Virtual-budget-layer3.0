@@ -1,0 +1,16 @@
+{
+  "format": "jsonl",
+  "root": "mbpp/processed/v1",
+  "manifest": "mbpp/v1.manifest.json",
+  "version": "v1",
+  "dataset_id": "google-research-datasets/mbpp-sanitized-v1",
+  "training_id": "mbpp-sanitized-train-v1",
+  "fields": {
+    "id_field": "problem_id",
+    "input_fields": {
+      "question": "question"
+    },
+    "answer_field": "gold_answer",
+    "solution_field": "solution"
+  }
+}

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
@@ -107,6 +109,26 @@ def render_prompt(
     )
 
 
+def _load_local_tokenizer(model: str) -> Any:
+    """Load local tokenizer, preserving ByteLevel tokenizer.json on Transformers 5.x."""
+    from transformers import AutoTokenizer, PreTrainedTokenizerFast
+
+    tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True)
+    tok_json = Path(model) / "tokenizer.json"
+    if not tok_json.is_file():
+        return tokenizer
+    try:
+        raw = json.loads(tok_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return tokenizer
+    declared = raw.get("decoder", {}).get("type") if isinstance(raw, dict) else None
+    backend = getattr(tokenizer, "_tokenizer", None)
+    actual = type(getattr(backend, "decoder", None)).__name__ if backend is not None else None
+    if declared == "ByteLevel" and actual != "ByteLevel":
+        return PreTrainedTokenizerFast.from_pretrained(model, local_files_only=True)
+    return tokenizer
+
+
 class ModelAdapter:
     """Shared tokenization, rendering and admission for local causal language models."""
 
@@ -117,13 +139,13 @@ class ModelAdapter:
         *,
         chat_template_kwargs: Mapping[str, Any] | None = None,
     ):
-        from transformers import AutoConfig, AutoTokenizer, GenerationConfig
+        from transformers import AutoConfig, GenerationConfig
 
         self.model = model
         self.chat_template_kwargs = validate_chat_template_kwargs(chat_template_kwargs)
         self.config = AutoConfig.from_pretrained(model, local_files_only=True)
         require_generation(self.config)
-        self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True)
+        self.tokenizer = _load_local_tokenizer(model)
         try:
             generation = GenerationConfig.from_pretrained(model, local_files_only=True)
         except OSError:

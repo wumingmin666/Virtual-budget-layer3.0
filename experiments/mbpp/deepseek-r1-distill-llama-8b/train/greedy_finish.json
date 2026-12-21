@@ -1,0 +1,7 @@
+{
+  "base": "../base.json",
+  "policy": "greedy_finish",
+  "trajectory_version": "final-v1",
+  "version": "final-1",
+  "training": "greedy_finish/deepseek-r1-distill-llama-8b-mbpp"
+}
