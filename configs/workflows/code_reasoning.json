@@ -3,7 +3,7 @@
   "reasoning_sampling": "reasoning",
   "answer_budget": {
     "mode": "guaranteed",
-    "max_tokens": 256
+    "max_tokens": 64
   },
   "finalization_mode": "prompt_only",
   "answer_sampling": {

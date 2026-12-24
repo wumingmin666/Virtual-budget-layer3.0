@@ -2,7 +2,7 @@
   "method_id": "live_finish",
   "model": "deepseek-r1-distill-llama-8b",
   "data": {
-    "draws_per_question": 8,
+    "draws_per_question": 16,
     "hard_cap": 4096
   },
   "interval": 128,

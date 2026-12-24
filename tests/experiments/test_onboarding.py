@@ -219,8 +219,11 @@ def test_mbpp_deepseek_llama_profile():
     cfg = resolve(x / "main.json", budgets=[512])
     assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
     by_policy = {m["policy"]: m for m in cfg["methods"]}
-    assert by_policy["round_robin"]["options"] == {"quantum": 128}
-    assert by_policy["live_gain"]["options"] == {"quantum": 256}
+    assert by_policy["round_robin"]["options"] == {"quantum": 128, "capacity": 8}
+    assert by_policy["greedy_finish"]["options"] == {"quantum": 128, "capacity": 8}
+    assert by_policy["live_finish"]["options"] == {"quantum": 128, "capacity": 8}
+    assert by_policy["live_correct"]["options"] == {"quantum": 128, "capacity": 8}
+    assert by_policy["live_gain"]["options"] == {"quantum": 256, "capacity": 8}
     assert cfg["model"]["backend"] == "vllm"
     assert cfg["model"]["backend_profile"] == "vllm-8b"
     assert cfg["model"]["gpu_memory_utilization"] == 0.75
@@ -229,17 +232,18 @@ def test_mbpp_deepseek_llama_profile():
     assert OutputProtocol.from_config(cfg["model"]) == OutputProtocol("<think>", "</think>")
     assert cfg["workflow"]["reasoning_hard_cap"] == 4096
     assert cfg["workflow"]["finalization_mode"] == "prompt_only"
-    assert cfg["workflow"]["answer_budget"]["mode"] == "guaranteed"
-    assert cfg["workflow"]["answer_budget"]["max_tokens"] >= 256
+    assert cfg["workflow"]["answer_budget"] == {"mode": "guaranteed", "max_tokens": 64}
     assert cfg["task"]["contract"] == "code_python@1"
     assert cfg["evaluation"]["method"] == "code_execution"
     source = resolve(x / "collect.json", split="collection")
     assert source["collection"]["splits"] == {"train": 120, "validation": 43}
+    assert source["collection"]["samples_per_question"] == 16
     for method in LEARNED:
         t = resolve(x / "train" / f"{method}.json", split="training")
         spec = component_config("predictors/" + method, name + "-mbpp")
         assert t["trajectory_version"] == source["version"]
         assert spec["model"] == name
+        assert spec["data"]["draws_per_question"] == 16
         assert spec["data"]["hard_cap"] <= source["collection"]["hard_cap"]
 
 

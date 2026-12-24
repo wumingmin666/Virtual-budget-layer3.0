@@ -2,6 +2,6 @@
   "base": "../base.json",
   "policy": "live_gain",
   "trajectory_version": "final-v1",
-  "version": "final-1",
+  "version": "final-2",
   "training": "live_gain/deepseek-r1-distill-llama-8b-mbpp"
 }

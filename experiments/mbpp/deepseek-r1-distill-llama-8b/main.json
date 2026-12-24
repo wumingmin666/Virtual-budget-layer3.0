@@ -7,14 +7,16 @@
     {
       "policy": "round_robin",
       "options": {
-        "quantum": 128
+        "quantum": 128,
+        "capacity": 8
       }
     },
     {
       "policy": "greedy_finish",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 128
+        "quantum": 128,
+        "capacity": 8
       }
     },
     {
@@ -23,27 +25,30 @@
     },
     {
       "policy": "greedy_gain",
-      "predictor_version": "final-1"
+      "predictor_version": "final-2"
     },
     {
       "policy": "live_finish",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 128
+        "quantum": 128,
+        "capacity": 8
       }
     },
     {
       "policy": "live_correct",
       "predictor_version": "final-1",
       "options": {
-        "quantum": 128
+        "quantum": 128,
+        "capacity": 8
       }
     },
     {
       "policy": "live_gain",
-      "predictor_version": "final-1",
+      "predictor_version": "final-2",
       "options": {
-        "quantum": 256
+        "quantum": 256,
+        "capacity": 8
       }
     }
   ]
