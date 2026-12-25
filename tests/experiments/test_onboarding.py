@@ -207,12 +207,18 @@ def test_math500_qwen3_profiles(
         ) == (name, exp_interval, pred, exp_draws)
 
 
-def test_mbpp_deepseek_llama_profile():
+@pytest.mark.parametrize(
+    "name,chat_template_kwargs",
+    [
+        ("deepseek-r1-distill-llama-8b", {}),
+        ("qwen3-8b", {"enable_thinking": True}),
+    ],
+)
+def test_mbpp_profiles(name, chat_template_kwargs):
     from vbl_experiments.config import component_config
     from vbl_policies.registry import LEARNED, METHODS
     from vbl_workflows import OutputProtocol
 
-    name = "deepseek-r1-distill-llama-8b"
     x = ROOT / "experiments/mbpp" / name
     with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
         resolve(x / "main.json")
@@ -229,6 +235,7 @@ def test_mbpp_deepseek_llama_profile():
     assert cfg["model"]["gpu_memory_utilization"] == 0.75
     assert cfg["model"]["resident_capacity"] == 16
     assert cfg["model"]["max_model_len"] == 8192
+    assert cfg["model"].get("chat_template_kwargs", {}) == chat_template_kwargs
     assert OutputProtocol.from_config(cfg["model"]) == OutputProtocol("<think>", "</think>")
     assert cfg["workflow"]["reasoning_hard_cap"] == 4096
     assert cfg["workflow"]["finalization_mode"] == "prompt_only"
@@ -238,13 +245,15 @@ def test_mbpp_deepseek_llama_profile():
     source = resolve(x / "collect.json", split="collection")
     assert source["collection"]["splits"] == {"train": 120, "validation": 43}
     assert source["collection"]["samples_per_question"] == 16
+    assert source["collection"]["hard_cap"] == 4096
     for method in LEARNED:
         t = resolve(x / "train" / f"{method}.json", split="training")
         spec = component_config("predictors/" + method, name + "-mbpp")
         assert t["trajectory_version"] == source["version"]
         assert spec["model"] == name
         assert spec["data"]["draws_per_question"] == 16
-        assert spec["data"]["hard_cap"] <= source["collection"]["hard_cap"]
+        assert spec["data"]["hard_cap"] == 4096
+        assert spec["interval"] == (256 if method in ("greedy_gain", "live_gain") else 128)
 
 
 def test_commonsenseqa_qwen3_nothink_profile():
