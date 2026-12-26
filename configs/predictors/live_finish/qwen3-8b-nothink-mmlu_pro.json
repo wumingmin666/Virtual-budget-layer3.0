@@ -2,7 +2,7 @@
   "method_id": "live_finish",
   "model": "qwen3-8b-nothink",
   "data": {
-    "draws_per_question": 8,
+    "draws_per_question": 4,
     "hard_cap": 2048
   },
   "interval": 64,

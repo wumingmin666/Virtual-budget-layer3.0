@@ -15,9 +15,9 @@
   ],
   "record_level": "basic",
   "runtime": {
-    "max_model_len": 6144
+    "max_model_len": 4096
   },
   "workflow_overrides": {
-    "reasoning_hard_cap": 4096
+    "reasoning_hard_cap": 1536
   }
 }
