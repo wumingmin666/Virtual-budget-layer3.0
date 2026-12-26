@@ -41,11 +41,7 @@ def _sample_id(split: str, raw_id: str, index: int) -> str:
 def _format_question(row: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
     stem = str(row.get("question", "")).strip()
     options = row.get("options")
-    if (
-        not stem
-        or not isinstance(options, list)
-        or not (2 <= len(options) <= len(ALL_LABELS))
-    ):
+    if not stem or not isinstance(options, list) or not (2 <= len(options) <= len(ALL_LABELS)):
         raise ValueError(f"invalid MMLU-Pro options for question_id={row.get('question_id')!r}")
     texts = [str(x).strip() for x in options]
     if any(not t for t in texts):
@@ -318,9 +314,7 @@ def main() -> None:
     parser.add_argument(
         "--manifest", type=Path, default=ROOT / "configs/datasets/mmlu_pro/v1.manifest.json"
     )
-    parser.add_argument(
-        "--upstream", type=Path, default=ROOT / "data/mmlu_pro/raw/upstream.json"
-    )
+    parser.add_argument("--upstream", type=Path, default=ROOT / "data/mmlu_pro/raw/upstream.json")
     parser.add_argument(
         "--write-manifest",
         action="store_true",
