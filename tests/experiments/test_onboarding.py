@@ -283,3 +283,59 @@ def test_commonsenseqa_qwen3_nothink_profile():
         assert t["trajectory_version"] == source["version"]
         assert spec["model"] == name
         assert spec["data"]["hard_cap"] <= source["collection"]["hard_cap"]
+
+
+@pytest.mark.parametrize(
+    "name,chat_template_kwargs,context,raw,cap,interval,draws,gain_interval,gain_draws",
+    [
+        ("qwen3-8b-nothink", {"enable_thinking": False}, 4096, 2048, 1536, 64, 8, 128, 4),
+        ("deepseek-r1-distill-llama-8b", {}, 6144, 4096, 4096, 128, 4, 256, 2),
+    ],
+)
+def test_mmlu_pro_profiles(
+    name, chat_template_kwargs, context, raw, cap, interval, draws, gain_interval, gain_draws
+):
+    from vbl_experiments.config import component_config
+    from vbl_policies.registry import LEARNED, METHODS
+    from vbl_workflows import OutputProtocol
+
+    x = ROOT / "experiments/mmlu_pro" / name
+    with pytest.raises(ValueError, match="reasoning_budgets_per_query"):
+        resolve(x / "main.json")
+    cfg = resolve(x / "main.json", budgets=[256, 512, 768])
+    assert tuple(m["policy"] for m in cfg["methods"]) == METHODS
+    by_policy = {m["policy"]: m for m in cfg["methods"]}
+    assert by_policy["round_robin"]["options"] == {"quantum": interval, "capacity": 8}
+    assert by_policy["greedy_finish"]["options"] == {"quantum": interval, "capacity": 8}
+    assert by_policy["live_finish"]["options"] == {"quantum": interval, "capacity": 8}
+    assert by_policy["live_correct"]["options"] == {"quantum": interval, "capacity": 8}
+    assert by_policy["live_gain"]["options"] == {"quantum": gain_interval, "capacity": 8}
+    assert cfg["model"]["backend"] == "vllm"
+    assert cfg["model"]["backend_profile"] == "vllm-8b-24g"
+    assert cfg["model"]["gpu_memory_utilization"] == 0.9
+    assert cfg["model"]["resident_capacity"] == 16
+    assert cfg["model"]["max_model_len"] == context
+    assert cfg["model"].get("chat_template_kwargs", {}) == chat_template_kwargs
+    assert OutputProtocol.from_config(cfg["model"]) == OutputProtocol("<think>", "</think>")
+    assert cfg["workflow"]["reasoning_hard_cap"] == cap
+    assert cfg["workflow"]["finalization_mode"] == "constrained"
+    assert cfg["workflow"]["answer_budget"] == {"mode": "guaranteed", "max_tokens": 4}
+    assert cfg["task"]["contract"] == "choice_abcdefghij@1"
+    assert cfg["evaluation"]["method"] == "choice_exact"
+    assert cfg["evaluation"]["choices"] == list("ABCDEFGHIJ")
+    source = resolve(x / "collect.json", split="collection")
+    assert source["collection"]["splits"] == {"train": 2000, "validation": 350}
+    assert source["collection"]["samples_per_question"] == draws
+    assert source["collection"]["hard_cap"] == raw
+    for method in LEARNED:
+        t = resolve(x / "train" / f"{method}.json", split="training")
+        spec = component_config("predictors/" + method, name + "-mmlu_pro")
+        assert t["trajectory_version"] == source["version"]
+        exp_interval = gain_interval if method in ("greedy_gain", "live_gain") else interval
+        exp_draws = gain_draws if method in ("greedy_gain", "live_gain") else draws
+        assert (
+            spec["model"],
+            spec["interval"],
+            spec["data"]["hard_cap"],
+            spec["data"]["draws_per_question"],
+        ) == (name, exp_interval, raw, exp_draws)

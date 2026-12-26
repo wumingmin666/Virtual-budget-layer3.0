@@ -18,6 +18,17 @@ CHOICE_FINALIZATION_INSTRUCTION = (
     "\n\nReturn only the single option letter (A, B, C, D, or E) with no explanation.\n"
     "Final Answer: "
 )
+CHOICE_ABCDEFGHIJ_TEMPLATE = (
+    "Answer the following multiple-choice question step by step. End your response with "
+    '"Final Answer: X" where X is the single option letter '
+    "(A, B, C, D, E, F, G, H, I, or J).\n\n"
+    "Question:\n{question}"
+)
+CHOICE_ABCDEFGHIJ_FINALIZATION_INSTRUCTION = (
+    "\n\nReturn only the single option letter (A, B, C, D, E, F, G, H, I, or J) "
+    "with no explanation.\n"
+    "Final Answer: "
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +46,14 @@ class MultipleChoiceTask:
     @classmethod
     def abcde(cls) -> MultipleChoiceTask:
         return cls()
+
+    @classmethod
+    def abcdefghij(cls) -> MultipleChoiceTask:
+        return cls(
+            prompt_builder=MathPromptBuilder(CHOICE_ABCDEFGHIJ_TEMPLATE),
+            contract=MultipleChoiceAnswerContract("choice_abcdefghij@1"),
+            finalization=FinalizationSpec(CHOICE_ABCDEFGHIJ_FINALIZATION_INSTRUCTION),
+        )
 
     def build_prompt(self, item: TaskInput) -> Prompt:
         if "question" not in item.inputs:

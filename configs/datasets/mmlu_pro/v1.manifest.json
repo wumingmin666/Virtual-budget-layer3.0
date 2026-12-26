@@ -1,0 +1,89 @@
+{
+  "version": "v1",
+  "source": {
+    "dataset": "TIGER-Lab/MMLU-Pro",
+    "counts": {
+      "test": 12032,
+      "validation": 70
+    },
+    "columns": [
+      "question_id",
+      "question",
+      "options",
+      "answer",
+      "answer_index",
+      "cot_content",
+      "category",
+      "src"
+    ],
+    "test_categories": {
+      "math": 1351,
+      "physics": 1299,
+      "chemistry": 1132,
+      "law": 1101,
+      "engineering": 969,
+      "other": 924,
+      "economics": 844,
+      "health": 818,
+      "psychology": 798,
+      "business": 789,
+      "biology": 717,
+      "philosophy": 499,
+      "computer science": 410,
+      "history": 381
+    },
+    "test_option_count_distribution": {
+      "3": 21,
+      "4": 606,
+      "5": 52,
+      "6": 93,
+      "7": 158,
+      "8": 320,
+      "9": 801,
+      "10": 9981
+    }
+  },
+  "split_seed": 42,
+  "cleaning": {
+    "clean_pool": 12032,
+    "dropped_invalid": 0,
+    "dropped_internal_duplicate": 0
+  },
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "samples": 2000,
+      "sha256": "92972279985abb511ee8f2ec3183425829f0ba1da0f53593613e754a150213fe"
+    },
+    "validation": {
+      "file": "validation.jsonl",
+      "samples": 350,
+      "sha256": "0c24ad12ee43f9e4cd1d6f22f861a2054826fd3f775c8bd34938ace2fa28da5e"
+    },
+    "calibration": {
+      "file": "calibration.jsonl",
+      "samples": 9118,
+      "sha256": "13641e8582ef1183d94335c7e4ff6372672913729bad383a8f7d1c399a12ca76",
+      "offset": 64,
+      "source_samples": 9182
+    },
+    "test": {
+      "file": "test.jsonl",
+      "samples": 500,
+      "sha256": "4f78e20ae1636ecb6e3791f9bda9063acb7cc6e1a5eeaf43985149f1f5599b5c"
+    },
+    "development": {
+      "file": "calibration.jsonl",
+      "samples": 64,
+      "sha256": "13641e8582ef1183d94335c7e4ff6372672913729bad383a8f7d1c399a12ca76",
+      "source_samples": 9182
+    }
+  },
+  "training_identity": {
+    "train_count": 2000,
+    "validation_count": 350,
+    "dataset_sha256": "88026de9716a3a72ce7d5613c8c012484cf1e61879f42533d083d91d4bfb8249",
+    "validation_sha256": "fab2802d12e2bb1ae7ca2b2eeb959d4a154d8a769fcb9d989a9db81c50ac69ef",
+    "partition_sha256": "f73334e560b66fdadc5bc46480a14829afc4163c45e3eb743fbd55bfcd070251"
+  }
+}

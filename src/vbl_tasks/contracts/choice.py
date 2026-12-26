@@ -11,10 +11,12 @@ DEFAULT_CHOICES: tuple[str, ...] = ("A", "B", "C", "D", "E")
 _CONTRACT_CHOICES: dict[str, tuple[str, ...]] = {
     "choice_abcd@1": ("A", "B", "C", "D"),
     "choice_abcde@1": DEFAULT_CHOICES,
+    "choice_abcdefghij@1": ("A", "B", "C", "D", "E", "F", "G", "H", "I", "J"),
 }
 
 _MARKER = re.compile(
-    r"(?im)^[ \t]*(?:(?:the[ \t]+)?(?:final[ \t]+)?answer[ \t]*(?:[:：]|is\b[ \t]*:?))"
+    r"(?im)^[ \t]*(?:(?:#{1,6}|>)[ \t]+)?"
+    r"(?:(?:the[ \t]+)?(?:final[ \t]+)?answer[ \t]*(?:[:：]|is\b[ \t]*:?))"
     r"|(?P<box>\\boxed\s*\{(?P<box_value>(?:[^{}]|\{[^{}]*\})*)\})"
 )
 _TEXT_WRAP = re.compile(r"^\\(?:text|mathrm|textbf|mathbf|mbox)\s*\{([^{}]*)\}$")
@@ -109,6 +111,9 @@ class MultipleChoiceAnswerContract:
                 end = match.end()
                 letter = normalize_choice_answer(expr, self.choices)
             else:
+                same_line = clean[match.end() :].partition("\n")[0].strip()
+                if not same_line and match.group(0).lstrip().startswith("#"):
+                    continue
                 tail = clean[match.end() :].lstrip()
                 if tail.startswith(r"\boxed"):
                     continue

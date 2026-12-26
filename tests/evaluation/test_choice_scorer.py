@@ -52,3 +52,12 @@ def test_choice_scorer_with_evaluator() -> None:
     assert report.counts["scorable"] == 2
     assert report.counts["correct"] == 1
     assert report.counts["forced"] == 1
+
+
+def test_choice_scorer_abcdefghij() -> None:
+    scorer = build_scorer({"method": "choice_exact", "choices": list("ABCDEFGHIJ")})
+    assert isinstance(scorer, ChoiceScorer)
+    assert scorer.can_score_reference("J")
+    assert not scorer.can_score_reference("K")
+    assert scorer.score(_ans("H"), "H").correct is True
+    assert scorer.score(_ans("H"), "I").correct is False

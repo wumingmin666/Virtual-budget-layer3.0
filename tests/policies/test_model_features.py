@@ -52,6 +52,36 @@ def test_rows_validate_decoder_and_position():
         hidden_rows(decoder, sequences, [(0, 1)])
 
 
+def test_hidden_rows_microbatch_preserves_values_and_order(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from vbl_policies.common.hidden import hidden_rows
+
+    seen_shapes: list[tuple[int, int]] = []
+
+    class Decoder:
+        device = "cpu"
+        config = {"text_config": {"n_embd": 3}}
+
+        def __call__(self, input_ids, attention_mask, use_cache):
+            seen_shapes.append(tuple(input_ids.shape))
+            return SimpleNamespace(last_hidden_state=input_ids[..., None].expand(-1, -1, 3).float())
+
+    decoder = Decoder()
+    sequences = [[1, 2, 3, 4, 5], [10, 11], [20, 21, 22], [30, 31, 32, 33, 34, 35]]
+    indices = [(3, 5), (0, 2), (1, 1), (3, 0), (2, 2), (0, 4)]
+
+    monkeypatch.delenv("VBL_HIDDEN_MAX_TOKENS", raising=False)
+    expected = hidden_rows(decoder, sequences, indices)
+    assert len(seen_shapes) == 1
+
+    seen_shapes.clear()
+    monkeypatch.setenv("VBL_HIDDEN_MAX_TOKENS", "6")
+    chunked = hidden_rows(decoder, sequences, indices)
+    assert len(seen_shapes) >= 3
+    assert all(b == 1 or b * seq_len <= 6 for b, seq_len in seen_shapes)
+    assert torch.equal(chunked, expected)
+
+
 @pytest.mark.parametrize("live", [False, True])
 def test_feature_cache_is_private_to_model_and_width(tmp_path, monkeypatch, live):
     torch = pytest.importorskip("torch")

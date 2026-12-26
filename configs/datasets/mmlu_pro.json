@@ -1,0 +1,15 @@
+{
+  "format": "jsonl",
+  "root": "mmlu_pro/processed/v1",
+  "manifest": "mmlu_pro/v1.manifest.json",
+  "version": "v1",
+  "dataset_id": "TIGER-Lab/MMLU-Pro-test-v1",
+  "training_id": "TIGER-Lab/MMLU-Pro-train-v1",
+  "fields": {
+    "id_field": "problem_id",
+    "input_fields": {
+      "question": "question"
+    },
+    "answer_field": "gold_answer"
+  }
+}

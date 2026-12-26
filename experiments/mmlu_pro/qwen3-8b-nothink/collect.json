@@ -1,0 +1,15 @@
+{
+  "base": "base.json",
+  "version": "final-v1",
+  "collection": {
+    "splits": {
+      "train": 2000,
+      "validation": 350
+    },
+    "samples_per_question": 8,
+    "hard_cap": 2048,
+    "seed": 1601,
+    "engine": "vbl",
+    "save_text": true
+  }
+}
