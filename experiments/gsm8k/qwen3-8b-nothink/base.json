@@ -1,0 +1,28 @@
+{
+  "schema_version": 3,
+  "setting_id": "gsm8k-qwen3-8b-nothink-4-v1",
+  "dataset": "gsm8k-1500",
+  "model": "qwen3-8b-nothink",
+  "backend": "vllm-8b-2048",
+  "task": "numeric_final",
+  "evaluation": "numeric",
+  "workflow": "reasoning",
+  "batch_size": 16,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "record_level": "basic",
+  "runtime": {
+    "max_model_len": 2048
+  },
+  "workflow_overrides": {
+    "reasoning_hard_cap": 512
+  },
+  "reasoning_budgets_per_query": [
+    64,
+    128,
+    256
+  ]
+}

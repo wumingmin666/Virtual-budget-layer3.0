@@ -1,0 +1,8 @@
+{
+  "format": "gsm8k",
+  "root": "gsm8k/processed/v1",
+  "manifest": "gsm8k/1500.manifest.json",
+  "version": "v1",
+  "dataset_id": "openai/gsm8k-main-307f5eefa821",
+  "training_id": "gsm8k-1500"
+}
