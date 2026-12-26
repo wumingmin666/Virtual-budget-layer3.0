@@ -2,7 +2,7 @@
   "method_id": "greedy_gain",
   "model": "qwen3-8b-nothink",
   "data": {
-    "draws_per_question": 4,
+    "draws_per_question": 2,
     "hard_cap": 2048
   },
   "interval": 128,

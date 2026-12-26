@@ -3,9 +3,9 @@
   "method_id": "knapsack_finish",
   "data": {
     "draws_per_question": 4,
-    "hard_cap": 4096
+    "hard_cap": 2048
   },
-  "interval": 128,
+  "interval": 64,
   "feature": "post_norm_last_valid_bf16_v1",
   "network": {
     "hidden_dim": 128,

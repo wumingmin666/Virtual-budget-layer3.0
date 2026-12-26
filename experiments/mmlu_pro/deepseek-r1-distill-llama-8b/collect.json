@@ -7,8 +7,8 @@
       "validation": 350
     },
     "samples_per_question": 4,
-    "hard_cap": 4096,
-    "seed": 1602,
+    "hard_cap": 2048,
+    "seed": 1601,
     "engine": "vbl",
     "save_text": true
   }
