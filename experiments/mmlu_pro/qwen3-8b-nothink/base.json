@@ -1,0 +1,23 @@
+{
+  "schema_version": 3,
+  "setting_id": "mmlu_pro-qwen3-8b-nothink-v1",
+  "dataset": "mmlu_pro",
+  "model": "qwen3-8b-nothink",
+  "backend": "vllm-8b-24g",
+  "task": "choice_abcdefghij",
+  "evaluation": "choice_abcdefghij",
+  "workflow": "choice_reasoning",
+  "batch_size": 16,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "record_level": "basic",
+  "runtime": {
+    "max_model_len": 4096
+  },
+  "workflow_overrides": {
+    "reasoning_hard_cap": 1536
+  }
+}

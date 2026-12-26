@@ -310,3 +310,10 @@ class VLLMBackend:
             self._scheduler = None
             self._gate = None
             self._failed = self._prefer_decode = False
+            import gc
+
+            import torch
+
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()

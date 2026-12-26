@@ -1,0 +1,55 @@
+{
+  "base": "base.json",
+  "methods": [
+    {
+      "policy": "fixed"
+    },
+    {
+      "policy": "round_robin",
+      "options": {
+        "quantum": 128,
+        "capacity": 8
+      }
+    },
+    {
+      "policy": "greedy_finish",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 128,
+        "capacity": 8
+      }
+    },
+    {
+      "policy": "knapsack_finish",
+      "predictor_version": "final-1"
+    },
+    {
+      "policy": "greedy_gain",
+      "predictor_version": "final-1"
+    },
+    {
+      "policy": "live_finish",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 128,
+        "capacity": 8
+      }
+    },
+    {
+      "policy": "live_correct",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 128,
+        "capacity": 8
+      }
+    },
+    {
+      "policy": "live_gain",
+      "predictor_version": "final-1",
+      "options": {
+        "quantum": 256,
+        "capacity": 8
+      }
+    }
+  ]
+}

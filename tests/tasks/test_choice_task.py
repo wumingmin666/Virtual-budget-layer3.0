@@ -76,3 +76,23 @@ def test_thinking_choice_isolated_and_resolve_final() -> None:
     assert contract.resolve_final("C").canonical == "C"
     assert contract.resolve_final("Final Answer: (D) desk").canonical == "D"
     assert not contract.resolve_final("not a letter").valid
+
+
+def test_choice_abcdefghij_and_markdown_heading_markers() -> None:
+    task = MultipleChoiceTask.abcdefghij()
+    assert task.contract.name == "choice_abcdefghij@1"
+    assert task.contract.constraint == ("choice", tuple("ABCDEFGHIJ"))
+
+    contract = task.contract
+    for text, expected in (
+        ("Reasoning...\n\n---\n\n### Final Answer: H", "H"),
+        ("Analysis...\n### **Final Answer: F**", "F"),
+        ("Steps...\n### **Final Answer: D. Oral dexamethasone therapy**", "D"),
+        ("Analysis...\n> Final Answer: J", "J"),
+        ("### Final Answer:\nThe answer is option F.\n\nFinal Answer: F", "F"),
+    ):
+        res = contract.resolve_boundary(text, eos=True)
+        assert res.valid and res.canonical == expected, (text, res)
+
+    assert not contract.resolve_boundary("Reasoning...\n### Final Answer: K", eos=True).valid
+    assert contract.resolve_final("I").canonical == "I"

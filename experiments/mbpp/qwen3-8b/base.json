@@ -1,0 +1,23 @@
+{
+  "schema_version": 3,
+  "setting_id": "mbpp-qwen3-8b-v1",
+  "dataset": "mbpp",
+  "model": "qwen3-8b",
+  "backend": "vllm-8b",
+  "task": "code_python",
+  "evaluation": "code",
+  "workflow": "code_reasoning",
+  "batch_size": 16,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "record_level": "basic",
+  "runtime": {
+    "max_model_len": 8192
+  },
+  "workflow_overrides": {
+    "reasoning_hard_cap": 4096
+  }
+}

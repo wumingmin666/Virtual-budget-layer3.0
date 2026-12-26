@@ -2,7 +2,7 @@
   "model": "deepseek-r1-distill-llama-8b",
   "method_id": "greedy_finish",
   "data": {
-    "draws_per_question": 8,
+    "draws_per_question": 16,
     "hard_cap": 4096
   },
   "interval": 128,

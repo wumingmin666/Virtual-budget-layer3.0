@@ -1,0 +1,15 @@
+{
+  "method": "choice_exact",
+  "choices": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J"
+  ]
+}

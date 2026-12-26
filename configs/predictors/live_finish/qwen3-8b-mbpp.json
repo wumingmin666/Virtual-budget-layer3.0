@@ -1,0 +1,26 @@
+{
+  "method_id": "live_finish",
+  "model": "qwen3-8b",
+  "data": {
+    "draws_per_question": 16,
+    "hard_cap": 4096
+  },
+  "interval": 128,
+  "feature": "post_norm_last_valid_bf16_v1",
+  "network": {
+    "hidden_dim": 128,
+    "dropout": 0.15
+  },
+  "training": {
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "learning_rate": 0.0003,
+    "weight_decay": 0.02,
+    "batch_size": 256,
+    "patience": 5,
+    "epochs": 30
+  }
+}
